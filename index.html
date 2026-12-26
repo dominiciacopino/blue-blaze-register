@@ -3350,6 +3350,17 @@ If it is a "receipt", return documentType "receipt", fill in vendor (clean busin
                                     driveInfo = await uploadOriginalFileToDrive(renamedFile, 'Receipts');
                                 }
 
+                                pendingReceipts.unshift({
+                                    name: renamedName,
+                                    type: 'application/pdf',
+                                    url: dataUrl,
+                                    driveId: driveInfo ? driveInfo.id : null,
+                                    driveUrl: driveInfo ? driveInfo.webViewLink : null,
+                                    vendor: first.vendor || '',
+                                    date: dateStr,
+                                    total: receipts.reduce((s, r) => s + Math.abs(Number(r.total) || 0), 0)
+                                });
+
                                 receipts.forEach(r => {
                                     const desc = String(r.description || r.vendor || 'Receipt').trim();
                                     const amt = Math.abs(Number(r.total) || 0);
@@ -3372,6 +3383,7 @@ If it is a "receipt", return documentType "receipt", fill in vendor (clean busin
 
                                 wrap.classList.add('hidden');
                                 renderReviewSection();
+                                renderChecklistAllLists();
                                 showToast(`Found ${receipts.length} receipts in PDF — staged individually for review!`);
                             } else {
                                 wrap.classList.add('hidden');
