@@ -3398,7 +3398,8 @@ If it is a "receipt", return documentType "receipt", fill in vendor (clean busin
                     } catch (err) {
                         console.error('PDF AI parse error:', err);
                         wrap.classList.add('hidden');
-                        showToast('AI could not read PDF — check your Gemini API key in Drive Settings.');
+                        showToast('AI could not read PDF — saving it to All Receipts anyway.');
+                        await saveAsReceipt(dataUrl);
                     }
                 };
                 reader.readAsDataURL(file);
@@ -4196,11 +4197,14 @@ If it is a "receipt", return documentType "receipt", fill in vendor (clean busin
                 if (file) handleFileUpload(file);
                 e.target.value = '';
             });
-            addListener('checklistAddReceiptInput', 'change', (e) => {
+            addListener('checklistAddReceiptInput', 'change', async (e) => {
                 const files = Array.from(e.target.files || []);
                 if (files.length > 0) {
-                    if (files.length > 1) showToast(`Processing ${files.length} receipts...`);
-                    files.forEach(file => handleFileUpload(file));
+                    if (files.length > 1) showToast(`Processing ${files.length} receipts one by one...`);
+                    for (const file of files) {
+                        handleFileUpload(file);
+                        if (files.length > 1) await new Promise(r => setTimeout(r, 800));
+                    }
                 }
                 e.target.value = '';
             });
