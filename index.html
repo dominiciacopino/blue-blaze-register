@@ -303,109 +303,19 @@
                 </div>
                 <div id="statementLibraryList" class="space-y-2"></div>
             </div>
-        </section>
 
-        <!-- Transaction Ledger -->
-        <section class="bg-white rounded-2xl border border-sand-200 p-5 shadow-sm space-y-4">
-            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div>
-                    <h2 id="ledgerSectionTitle" class="text-base font-bold text-farm-900">Income Ledger</h2>
-                    <p id="ledgerSectionSubtitle" class="text-xs text-sand-700">Farm income &amp; sales entries. Switch tabs to view Expenses &amp; COGS or Transfers.</p>
-                </div>
-                <div class="flex flex-wrap items-center gap-2">
-                    <button type="button" id="undoLedgerBtn" onclick="undoLastLedgerChange()" class="hidden px-3 py-1.5 rounded-xl bg-white hover:bg-sand-100 text-farm-900 border border-sand-300 text-xs font-semibold flex items-center gap-1" title="Undo the last ledger change">
-                        &#8630; Undo
-                    </button>
-                    <button type="button" id="healthCheckBtn" onclick="openHealthCheckModal()" class="px-3 py-1.5 rounded-xl bg-farm-50 hover:bg-farm-100 text-farm-900 border border-farm-200 text-xs font-semibold flex items-center gap-1" title="Scan ledger for missing dates, duplicates, and category mismatches">
-                        Health Check
-                        <span id="healthCheckBadge" class="hidden ml-0.5 px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-bold">0</span>
-                    </button>
-                    <button type="button" id="verifyAllBtn" class="hidden px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-semibold">
-                        Verify All (<span id="verifyAllCount">0</span>)
-                    </button>
-                    <button type="button" id="deleteSelectedBtn" class="hidden px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold">
-                        Delete Selected (<span id="deleteSelectedCount">0</span>)
+            <!-- Uploaded Receipts Library -->
+            <div class="border-t border-sand-200 pt-4 space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-sm font-bold text-farm-900">Uploaded Receipts Library</h3>
+                        <span id="receiptLibraryCount" class="text-xs font-medium text-sand-700">0 files</span>
+                    </div>
+                    <button type="button" onclick="pruneTrashedDriveFiles()" class="px-2 py-1 rounded-lg bg-white border border-sand-300 hover:bg-sand-100 text-sand-700 text-[11px] font-semibold whitespace-nowrap transition-colors" title="Remove statements & receipts that were moved to the Trash in Google Drive">
+                        Clean Trashed
                     </button>
                 </div>
-            </div>
-
-            <!-- Ledger Sub-Tabs: Separate Income, Expense/COGS, Transfers, and All -->
-            <div class="flex flex-wrap items-center gap-2 border-b border-sand-200 pb-3">
-                <button type="button" data-ledger-view="income" onclick="setLedgerView('income')" class="ledger-view-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors bg-emerald-600 text-white border-emerald-700">
-                    Income (<span id="ledgerTabCountIncome">0</span>)
-                </button>
-                <button type="button" data-ledger-view="expense" onclick="setLedgerView('expense')" class="ledger-view-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors bg-sand-50 text-sand-800 border-sand-200 hover:bg-sand-100">
-                    Expenses &amp; COGS (<span id="ledgerTabCountExpense">0</span>)
-                </button>
-                <button type="button" data-ledger-view="transfer" onclick="setLedgerView('transfer')" class="ledger-view-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors bg-sand-50 text-sand-800 border-sand-200 hover:bg-sand-100">
-                    Transfers (<span id="ledgerTabCountTransfer">0</span>)
-                </button>
-                <button type="button" data-ledger-view="all" onclick="setLedgerView('all')" class="ledger-view-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors bg-sand-50 text-sand-800 border-sand-200 hover:bg-sand-100">
-                    All (<span id="ledgerTabCountAll">0</span>)
-                </button>
-                <span id="ledgerViewTotalBadge" class="ml-auto text-xs font-bold text-farm-900 bg-sand-100 border border-sand-200 rounded-xl px-3 py-1.5">
-                    Total: $0.00
-                </span>
-            </div>
-
-            <!-- Batch Edit Bar (shown when 1+ rows are selected) -->
-            <div id="batchEditBar" class="hidden flex-wrap items-center gap-2 rounded-xl bg-farm-50 border border-farm-200 px-3.5 py-2.5 text-xs">
-                <span class="font-bold text-farm-900 whitespace-nowrap"><span id="batchSelectedCount">0</span> selected &mdash; Batch update:</span>
-                <select id="batchTypeSelect" class="rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs font-medium text-sand-800">
-                    <option value="">Type (no change)</option>
-                    <option value="Income">Income</option>
-                    <option value="Expense">Expense</option>
-                    <option value="Cost of Goods Sold">Cost of Goods Sold</option>
-                    <option value="Transfer">Transfer</option>
-                </select>
-                <select id="batchEnterpriseSelect" class="rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs font-medium text-sand-800">
-                    <option value="">Enterprise (no change)</option>
-                    <option value="Cut Flowers">Cut Flowers</option>
-                    <option value="Pork">Pork</option>
-                    <option value="Unspecified">Unspecified</option>
-                </select>
-                <select id="batchCategorySelect" class="rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs font-medium text-sand-800 max-w-[180px]">
-                    <option value="">Category (no change)</option>
-                </select>
-                <select id="batchOutletSelect" class="rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs font-medium text-sand-800 max-w-[180px]">
-                    <option value="">Outlet (no change)</option>
-                </select>
-                <select id="batchVerifiedSelect" class="rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs font-medium text-sand-800">
-                    <option value="">Status (no change)</option>
-                    <option value="true">Mark Verified</option>
-                    <option value="false">Mark Unverified</option>
-                </select>
-                <button type="button" id="applyBatchEditBtn" class="px-3 py-1 rounded-lg bg-farm-600 hover:bg-farm-700 text-white font-semibold whitespace-nowrap">Apply</button>
-                <button type="button" id="clearBatchSelectionBtn" class="px-2.5 py-1 rounded-lg border border-sand-300 bg-white hover:bg-sand-100 text-sand-700 font-semibold whitespace-nowrap">Clear</button>
-                <span class="text-[11px] text-sand-700 ml-auto hidden md:inline">Tip: Hold <strong>Shift</strong> + click to select a range</span>
-            </div>
-
-            <div class="overflow-x-auto border border-sand-200 rounded-xl">
-                <table class="w-full text-xs">
-                    <thead class="bg-sand-100 text-sand-700 uppercase text-[10px] tracking-wider">
-                        <tr>
-                            <th class="px-2 py-2.5 text-center w-9"><input type="checkbox" id="selectAllLedgerCb" class="w-4 h-4 rounded border-sand-300 accent-farm-600 cursor-pointer" title="Select all visible"></th>
-                            <th class="px-2 py-2.5 text-center w-10">OK</th>
-                            <th class="px-2.5 py-2.5 text-left">
-                                <button type="button" onclick="toggleLedgerDateSort()" class="inline-flex items-center gap-1 font-bold hover:text-farm-900 uppercase" title="Click to toggle sort order">
-                                    Date <span id="ledgerDateSortIcon">↓</span>
-                                </button>
-                            </th>
-                            <th class="px-2.5 py-2.5 text-left">Description</th>
-                            <th class="px-2.5 py-2.5 text-left">Enterprise</th>
-                            <th class="px-2.5 py-2.5 text-left">Category</th>
-                            <th class="px-2.5 py-2.5 text-left">Outlet Tag</th>
-                            <th class="px-2.5 py-2.5 text-left">Type</th>
-                            <th class="px-2.5 py-2.5 text-right">Amount</th>
-                            <th class="px-2.5 py-2.5 text-center">Receipt</th>
-                            <th class="px-2.5 py-2.5 text-center">Action</th>
-                        </tr>
-                    </thead>
-                    <tbody id="ledgerBody" class="divide-y divide-sand-100"></tbody>
-                </table>
-                <div id="emptyLedgerState" class="hidden py-10 text-center text-xs text-sand-700">
-                    No transactions match your current filters. Upload a statement or click <strong>Add Transaction</strong> to get started.
-                </div>
+                <div id="receiptLibraryList" class="space-y-2"></div>
             </div>
         </section>
         </div>
@@ -524,10 +434,15 @@
                                 <h3 class="text-sm font-bold text-farm-900">All Receipts</h3>
                                 <span id="checklistAllReceiptsCount" class="text-xs font-semibold text-sand-700">0 files</span>
                             </div>
-                            <label class="px-2.5 py-1 rounded-lg bg-farm-600 hover:bg-farm-700 text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors" title="Upload one or more receipts (renames & saves to Drive Receipts/ folder)">
-                                + Add Receipt
-                                <input type="file" id="checklistAddReceiptInput" accept="image/*,.pdf" multiple class="hidden">
-                            </label>
+                            <div class="flex items-center gap-1.5">
+                                <button type="button" onclick="pruneTrashedDriveFiles()" class="px-2 py-1 rounded-lg bg-white border border-sand-300 hover:bg-sand-100 text-sand-700 text-[11px] font-semibold whitespace-nowrap transition-colors" title="Remove statements & receipts that were moved to the Trash in Google Drive">
+                                    Clean Trashed
+                                </button>
+                                <label class="px-2.5 py-1 rounded-lg bg-farm-600 hover:bg-farm-700 text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors" title="Upload one or more receipts (renames & saves to Drive Receipts/ folder)">
+                                    + Add Receipt
+                                    <input type="file" id="checklistAddReceiptInput" accept="image/*,.pdf" multiple class="hidden">
+                                </label>
+                            </div>
                         </div>
                         <div id="checklistAllReceiptsList" class="space-y-2 max-h-96 overflow-y-auto pr-1"></div>
                     </div>
@@ -2719,6 +2634,7 @@ Allowed Cost of Goods Sold categories: ${JSON.stringify(COGS_CATEGORIES)}.`;
 
             if (uploadedStatements.length === 0) {
                 listEl.innerHTML = `<p class="text-xs text-sand-700 italic py-2">No statements uploaded yet. Drop a CSV, TXT, PDF, or cash log photo above to get started.</p>`;
+                renderReceiptLibrary();
                 return;
             }
 
@@ -2741,6 +2657,96 @@ Allowed Cost of Goods Sold categories: ${JSON.stringify(COGS_CATEGORIES)}.`;
                     </div>
                 </div>`;
             }).join('');
+
+            renderReceiptLibrary();
+        };
+
+        const renderReceiptLibrary = () => {
+            const countEl = document.getElementById('receiptLibraryCount');
+            const listEl = document.getElementById('receiptLibraryList');
+            if (!countEl || !listEl) return;
+
+            const receipts = transactions
+                .filter(tx => tx.receipt)
+                .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+            const totalCount = receipts.length + pendingReceipts.length;
+            countEl.textContent = `${totalCount} file${totalCount === 1 ? '' : 's'}`;
+
+            if (totalCount === 0) {
+                listEl.innerHTML = `<p class="text-xs text-sand-700 italic py-2">No receipts uploaded yet. Drop a receipt image or PDF above to get started.</p>`;
+                return;
+            }
+
+            const unmatchedHtml = pendingReceipts.map((r, idx) => {
+                const isDrive = Boolean(r.driveId || r.driveUrl);
+                const popoutBtn = isDrive
+                    ? `<button type="button" onclick="openDrivePopout(${JSON.stringify(r.driveId || '')}, ${JSON.stringify(r.driveUrl || '')}, ${JSON.stringify(r.name || 'Receipt')})" class="px-2.5 py-1 rounded-lg bg-farm-50 border border-farm-200 hover:bg-farm-100 text-farm-900 text-[11px] font-semibold whitespace-nowrap">Pop-out</button>`
+                    : '';
+                const driveBtn = r.driveUrl
+                    ? `<a href="${escapeHtml(r.driveUrl)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-800 text-[11px] font-semibold whitespace-nowrap">↗ Drive</a>`
+                    : '';
+                return `
+                <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs">
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <p class="font-semibold text-farm-900 truncate">${escapeHtml(r.name)}</p>
+                            <span class="px-1.5 py-0.5 rounded bg-amber-200 text-amber-900 text-[10px] font-bold">No matching transaction</span>
+                        </div>
+                        <p class="text-[11px] text-sand-700 truncate">${escapeHtml(r.date || 'No date')} &middot; ${escapeHtml(r.vendor || 'Unknown vendor')}${r.total ? ` (${formatCurrency(r.total)})` : ''}</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        ${driveBtn}
+                        ${popoutBtn}
+                        <button type="button" onclick="createTransactionFromReceipt(${idx})" class="px-2.5 py-1 rounded-lg bg-farm-600 hover:bg-farm-700 text-white text-[11px] font-semibold">+ Create Tx</button>
+                        <button type="button" onclick="renamePendingReceipt(${idx})" class="px-2.5 py-1 rounded-lg bg-white border border-sand-300 hover:bg-sand-100 text-farm-900 text-[11px] font-semibold">Rename</button>
+                        <button type="button" onclick="deletePendingReceipt(${idx})" class="px-2.5 py-1 rounded-lg border border-rose-200 hover:bg-rose-50 text-rose-700 text-[11px] font-semibold">Delete</button>
+                    </div>
+                </div>`;
+            }).join('');
+
+            const matchedHtml = receipts.map(tx => {
+                const isDrive = Boolean(tx.receipt.driveId || tx.receipt.driveUrl);
+                const popoutBtn = isDrive
+                    ? `<button type="button" onclick="openDrivePopout(${JSON.stringify(tx.receipt.driveId || '')}, ${JSON.stringify(tx.receipt.driveUrl || '')}, ${JSON.stringify(tx.receipt.name || 'Receipt')})" class="px-2.5 py-1 rounded-lg bg-farm-50 border border-farm-200 hover:bg-farm-100 text-farm-900 text-[11px] font-semibold whitespace-nowrap">Pop-out</button>`
+                    : `<button type="button" onclick="openReceiptModal(${tx.id})" class="px-2.5 py-1 rounded-lg bg-farm-50 border border-farm-200 hover:bg-farm-100 text-farm-900 text-[11px] font-semibold whitespace-nowrap">Pop-out</button>`;
+                const driveBtn = tx.receipt.driveUrl
+                    ? `<a href="${escapeHtml(tx.receipt.driveUrl)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-800 text-[11px] font-semibold whitespace-nowrap">↗ Drive</a>`
+                    : '';
+                return `
+                <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sand-200 bg-sand-50/70 px-3.5 py-2.5 text-xs">
+                    <div class="min-w-0">
+                        <p class="font-semibold text-farm-900 truncate">${escapeHtml(tx.receipt.name)}</p>
+                        <p class="text-[11px] text-sand-700 truncate">${escapeHtml(tx.date || 'No date')} &middot; ${escapeHtml(tx.description)} (${formatCurrency(tx.amount)})</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        ${driveBtn}
+                        ${popoutBtn}
+                        <button type="button" onclick="renameTransactionReceipt(${tx.id})" class="px-2.5 py-1 rounded-lg bg-white border border-sand-300 hover:bg-sand-100 text-farm-900 text-[11px] font-semibold">Rename</button>
+                        <button type="button" onclick="deleteTransactionReceipt(${tx.id})" class="px-2.5 py-1 rounded-lg border border-rose-200 hover:bg-rose-50 text-rose-700 text-[11px] font-semibold">Delete</button>
+                    </div>
+                </div>`;
+            }).join('');
+
+            listEl.innerHTML = unmatchedHtml + matchedHtml;
+        };
+
+        window.deletePendingReceipt = (idx) => {
+            pendingReceipts.splice(idx, 1);
+            renderReviewSection();
+            renderReceiptLibrary();
+            renderChecklistAllLists();
+            showToast('Unmatched receipt removed.');
+        };
+
+        window.deleteTransactionReceipt = (txId) => {
+            const tx = transactions.find(t => t.id === txId);
+            if (!tx || !tx.receipt) return;
+            tx.receipt = null;
+            renderReceiptLibrary();
+            renderChecklist();
+            updateDashboard();
+            saveAppState();
+            showToast('Receipt removed from transaction.');
         };
 
         window.openStatementViewer = (id) => {
@@ -4058,11 +4064,12 @@ If it is a "receipt", return documentType "receipt", fill in vendor (clean busin
                                 </div>
                                 <p class="text-[11px] text-sand-700 truncate">${escapeHtml(r.date || 'No date')} &middot; ${escapeHtml(r.vendor || 'Unknown vendor')}${r.total ? ` (${formatCurrency(r.total)})` : ''}</p>
                             </div>
-                            <div class="flex items-center gap-1.5">
+                            <div class="flex items-center gap-1.5 flex-wrap">
                                 <button type="button" onclick="createTransactionFromReceipt(${idx})" class="px-2.5 py-1 rounded-lg bg-farm-600 hover:bg-farm-700 text-white text-[11px] font-semibold whitespace-nowrap">+ Create Tx</button>
                                 <button type="button" onclick="renamePendingReceipt(${idx})" class="px-2.5 py-1 rounded-lg bg-white border border-sand-300 hover:bg-sand-100 text-farm-900 text-[11px] font-semibold whitespace-nowrap">Rename</button>
                                 ${popoutBtn}
                                 ${driveBtn}
+                                <button type="button" onclick="deletePendingReceipt(${idx})" class="px-2.5 py-1 rounded-lg border border-rose-200 hover:bg-rose-50 text-rose-700 text-[11px] font-semibold whitespace-nowrap">Delete</button>
                             </div>
                         </div>`;
                     }).join('');
@@ -4080,10 +4087,11 @@ If it is a "receipt", return documentType "receipt", fill in vendor (clean busin
                                 <p class="font-semibold text-farm-900 truncate">${escapeHtml(tx.receipt.name)}</p>
                                 <p class="text-[11px] text-sand-700 truncate">${escapeHtml(tx.date || 'No date')} &middot; ${escapeHtml(tx.description)} (${formatCurrency(tx.amount)})</p>
                             </div>
-                            <div class="flex items-center gap-1.5">
+                            <div class="flex items-center gap-1.5 flex-wrap">
                                 <button type="button" onclick="renameTransactionReceipt(${tx.id})" class="px-2.5 py-1 rounded-lg bg-white border border-sand-300 hover:bg-sand-100 text-farm-900 text-[11px] font-semibold whitespace-nowrap">Rename</button>
                                 ${popoutBtn}
                                 ${driveBtn}
+                                <button type="button" onclick="deleteTransactionReceipt(${tx.id})" class="px-2.5 py-1 rounded-lg border border-rose-200 hover:bg-rose-50 text-rose-700 text-[11px] font-semibold whitespace-nowrap">Delete</button>
                             </div>
                         </div>`;
                     }).join('');
@@ -4091,6 +4099,7 @@ If it is a "receipt", return documentType "receipt", fill in vendor (clean busin
                     rcListEl.innerHTML = unmatchedHtml + matchedHtml;
                 }
             }
+            renderReceiptLibrary();
         };
 
         window.openDrivePopout = (driveId, driveUrl, title) => {
