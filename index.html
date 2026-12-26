@@ -698,6 +698,20 @@
         </div>
     </div>
 
+    <!-- Google Drive Document Pop-Out Modal -->
+    <div id="drivePopoutModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/60 p-4" onclick="if(event.target===this) closeDrivePopout()">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-5xl h-[88vh] flex flex-col overflow-hidden">
+            <div class="flex items-center justify-between gap-2 px-5 py-3.5 border-b border-sand-200 bg-sand-50">
+                <h3 id="drivePopoutTitle" class="text-sm font-bold text-farm-900 truncate">Document Preview</h3>
+                <div class="flex items-center gap-2 shrink-0">
+                    <a id="drivePopoutExternalLink" href="#" target="_blank" rel="noopener" class="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold whitespace-nowrap">Open in Drive ↗</a>
+                    <button type="button" onclick="closeDrivePopout()" class="text-sand-700 hover:text-farm-900 text-2xl font-bold leading-none px-2">&times;</button>
+                </div>
+            </div>
+            <iframe id="drivePopoutFrame" src="about:blank" class="w-full flex-1 bg-sand-100" allow="autoplay"></iframe>
+        </div>
+    </div>
+
     <!-- Edit Transaction Modal (Safe Validated Editing) -->
     <div id="editTxModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 p-4">
         <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-4">
@@ -1050,21 +1064,23 @@
         let driveStatementsFolderId = null;
         let driveLedgerFileId = null;
         let driveSyncTimer = null;
+        let driveSyncInProgress = false;
+        let driveSyncPending = false;
 
-        const updateDriveStatusUI = (connected, text) => {
+        const updateDriveStatusUI = (connected, text, isWarning = false) => {
             const dot = document.getElementById('driveStatusDot');
             const label = document.getElementById('driveStatusLabel');
             const panel = document.getElementById('driveConnectedPanel');
             const disconnectBtn = document.getElementById('driveDisconnectBtn');
             const connectBtn = document.getElementById('driveConnectActionBtn');
             if (connected) {
-                if (dot) dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+                if (dot) dot.className = isWarning ? 'w-2 h-2 rounded-full bg-amber-500 animate-pulse' : 'w-2 h-2 rounded-full bg-emerald-500';
                 if (label) label.textContent = text || 'Drive Connected';
                 if (panel) panel.classList.remove('hidden');
                 if (disconnectBtn) disconnectBtn.classList.remove('hidden');
                 if (connectBtn) connectBtn.textContent = 'Re-authorize';
             } else {
-                if (dot) dot.className = 'w-2 h-2 rounded-full bg-sand-400';
+                if (dot) dot.className = isWarning ? 'w-2 h-2 rounded-full bg-amber-500' : 'w-2 h-2 rounded-full bg-sand-400';
                 if (label) label.textContent = text || 'Connect Drive';
                 if (panel) panel.classList.add('hidden');
                 if (disconnectBtn) disconnectBtn.classList.add('hidden');
@@ -1152,6 +1168,12 @@
 
         const saveToGoogleDrive = async (silent = false) => {
             if (!driveAccessToken) return;
+            if (driveSyncInProgress) {
+                driveSyncPending = true;
+                return;
+            }
+            driveSyncInProgress = true;
+            updateDriveStatusUI(true, 'Syncing...', true);
             try {
                 if (!driveFolderId) driveFolderId = await ensureDriveFolder('Blue Blaze Register');
                 if (!driveLedgerFileId) driveLedgerFileId = await findDriveLedgerFile(driveFolderId);
@@ -1191,323 +1213,29 @@
                     body: form
                 });
 
+                if (res.status === 401) {
+                    driveAccessToken = null;
+                    updateDriveStatusUI(false, 'Drive Expired', true);
+                    showToast('Google Drive session expired — click "Drive Expired" to reconnect and save.');
+                    return;
+                }
                 if (!res.ok) throw new Error(`Drive upload failed (${res.status})`);
                 const saved = await res.json();
                 driveLedgerFileId = saved.id;
                 const timeStr = new Date().toLocaleTimeString();
                 const lastSyncEl = document.getElementById('driveLastSyncText');
                 if (lastSyncEl) lastSyncEl.textContent = `Synced ${timeStr}`;
-                updateDriveStatusUI(true, 'Drive Synced');
+                updateDriveStatusUI(true, 'Drive Synced', false);
                 if (!silent) showToast('Saved Blue Blaze Register to Google Drive!');
             } catch (err) {
                 console.error(err);
-                if (!silent) showToast('Google Drive sync failed. Please try re-authorizing.');
-            }
-        };
-
-        const loadFromGoogleDrive = async () => {
-            if (!driveAccessToken) return;
-            try {
-                if (!driveFolderId) driveFolderId = await ensureDriveFolder('Blue Blaze Register');
-                driveLedgerFileId = await findDriveLedgerFile(driveFolderId);
-                if (!driveLedgerFileId) {
-                    showToast('No existing ledger file found in Drive yet — saving yours now.');
-                    await saveToGoogleDrive(false);
-                    return;
-                }
-                const res = await fetch(`https://www.googleapis.com/drive/v3/files/${driveLedgerFileId}?alt=media`, {
-                    headers: { Authorization: `Bearer ${driveAccessToken}` }
-                });
-                if (!res.ok) throw new Error(`Drive download failed (${res.status})`);
-                const data = await res.json();
-                if (Array.isArray(data.transactions)) transactions = data.transactions;
-                if (typeof data.nextId === 'number') nextId = data.nextId;
-                if (Array.isArray(data.uploadedStatements)) uploadedStatements = data.uploadedStatements;
-                if (typeof data.nextStatementId === 'number') nextStatementId = data.nextStatementId;
-                if (Array.isArray(data.checklistAccounts) && data.checklistAccounts.length > 0) checklistAccounts = data.checklistAccounts;
-                if (data.checklistData && typeof data.checklistData === 'object') checklistData = data.checklistData;
-                if (data.checklistLinks && typeof data.checklistLinks === 'object') checklistLinks = data.checklistLinks;
-                if (typeof data.checklistThreshold === 'number') checklistThreshold = data.checklistThreshold;
-                if (data.geminiApiKey) {
-                    localStorage.setItem(GEMINI_API_KEY_STORAGE, data.geminiApiKey);
-                    const keyInput = document.getElementById('geminiApiKeyInput');
-                    if (keyInput) keyInput.value = data.geminiApiKey;
-                }
-                renderStatementLibrary();
-                renderChecklist();
-                updateDashboard();
-                const lastSyncEl = document.getElementById('driveLastSyncText');
-                if (lastSyncEl) lastSyncEl.textContent = `Loaded ${new Date().toLocaleTimeString()}`;
-                showToast(`Loaded ${transactions.length} transactions from Google Drive!`);
-            } catch (err) {
-                console.error(err);
-                showToast('Could not load from Google Drive.');
-            }
-        };
-
-        const listDriveFilesInFolder = async (folderId) => {
-            if (!driveAccessToken || !folderId) return [];
-            const q = `'${folderId}' in parents and trashed=false`;
-            const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,mimeType,webViewLink,createdTime)&pageSize=100`, {
-                headers: { Authorization: `Bearer ${driveAccessToken}` }
-            });
-            if (!res.ok) throw new Error(`Drive list failed (${res.status})`);
-            const data = await res.json();
-            return Array.isArray(data.files) ? data.files : [];
-        };
-
-        const downloadDriveFileBlob = async (fileId) => {
-            const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
-                headers: { Authorization: `Bearer ${driveAccessToken}` }
-            });
-            if (!res.ok) throw new Error(`Drive download failed (${res.status})`);
-            return await res.blob();
-        };
-
-        const renameDriveFile = async (fileId, newName) => {
-            if (!driveAccessToken || !fileId || !newName) return false;
-            try {
-                const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
-                    method: 'PATCH',
-                    headers: {
-                        Authorization: `Bearer ${driveAccessToken}`,
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ name: newName })
-                });
-                return res.ok;
-            } catch (err) {
-                console.warn('Could not rename Drive file:', err);
-                return false;
-            }
-        };
-
-        const syncUnmatchedFromDrive = async () => {
-            if (!driveAccessToken) {
-                showToast('Connect Google Drive first to scan for unmatched files.');
-                return;
-            }
-            const btn = document.getElementById('syncDriveUnmatchedBtn');
-            const originalHtml = btn ? btn.innerHTML : '';
-            if (btn) {
-                btn.disabled = true;
-                btn.innerHTML = '<span>Scanning Drive...</span>';
-            }
-
-            try {
-                if (!driveFolderId) driveFolderId = await ensureDriveFolder('Blue Blaze Register');
-                if (!driveReceiptsFolderId) driveReceiptsFolderId = await ensureDriveFolder('Receipts', driveFolderId);
-                if (!driveStatementsFolderId) driveStatementsFolderId = await ensureDriveFolder('Statements', driveFolderId);
-
-                const existingReceiptIds = new Set(
-                    transactions.filter(t => t.receipt && t.receipt.driveId).map(t => t.receipt.driveId)
-                );
-                const existingStatementIds = new Set(
-                    uploadedStatements.filter(s => s.driveId).map(s => s.driveId)
-                );
-
-                // 1. Scan Receipts/ folder
-                const receiptFiles = await listDriveFilesInFolder(driveReceiptsFolderId);
-                const newReceipts = receiptFiles.filter(f => !existingReceiptIds.has(f.id));
-                let matchedReceiptsCount = 0;
-
-                for (const rf of newReceipts) {
-                    const match = findBestTransactionMatchForReceipt(rf.name);
-                    if (!match) {
-                        if (!pendingReceipts.some(r => r.driveId === rf.id)) {
-                            pendingReceipts.push({
-                                name: rf.name,
-                                driveId: rf.id,
-                                driveUrl: rf.webViewLink || '',
-                                mimeType: rf.mimeType || ''
-                            });
-                        }
-                        continue;
-                    }
-                    const extMatch = (rf.name || '').match(/(\.[a-zA-Z0-9]+)$/);
-                    const ext = extMatch ? extMatch[1].toLowerCase() : '.jpg';
-                    const dateStr = (match.date && /^\d{4}-\d{2}-\d{2}$/.test(match.date))
-                        ? match.date
-                        : new Date().toISOString().slice(0, 10);
-                    const rawVendor = (match.description || 'Vendor').replace(/\s*[-—].*$/, '').trim();
-                    const safeVendor = rawVendor.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'Vendor';
-                    const targetName = `${dateStr}_${safeVendor}_Receipt${ext}`;
-                    let finalReceiptName = rf.name;
-                    if (targetName !== rf.name && safeVendor !== 'Vendor') {
-                        const ok = await renameDriveFile(rf.id, targetName);
-                        if (ok) finalReceiptName = targetName;
-                    }
-                    match.receipt = {
-                        name: finalReceiptName,
-                        type: rf.mimeType || 'image/jpeg',
-                        url: rf.webViewLink || '',
-                        driveId: rf.id,
-                        driveUrl: rf.webViewLink || null
-                    };
-                    // Mark as unverified so the user knows to review auto-matched Drive uploads
-                    match.verified = false;
-                    matchedReceiptsCount++;
-                }
-
-                // 2. Scan Statements/ folder
-                const statementFiles = await listDriveFilesInFolder(driveStatementsFolderId);
-                const newStatements = statementFiles.filter(f => !existingStatementIds.has(f.id));
-                let syncedStatementsCount = 0;
-                let stagedRowsCount = 0;
-
-                for (const sf of newStatements) {
-                    const isPdf = (sf.mimeType === 'application/pdf') || (sf.name || '').toLowerCase().endsWith('.pdf');
-                    const blob = await downloadDriveFileBlob(sf.id);
-
-                    if (isPdf) {
-                        const dataUrl = await new Promise((resolve) => {
-                            const r = new FileReader();
-                            r.onload = (e) => resolve(e.target.result);
-                            r.readAsDataURL(blob);
-                        });
-                        let extracted = [];
-                        let matched = null;
-                        try {
-                            const analysis = await analyzePdfWithGemini({ name: sf.name }, dataUrl);
-                            if (analysis && analysis.documentType === 'statement') {
-                                extracted = analysis.transactions || [];
-                                const fakeCsv = extracted.map(t => `${t.date},${t.description},${t.amount}`).join('\n');
-                                matched = detectStatementChecklistMatch(`${sf.name} ${analysis.accountHint || ''}`, fakeCsv);
-                                if (matched && /^\d{4}$/.test(analysis.statementYear || '')) matched.year = analysis.statementYear;
-                                if (matched && /^(0[1-9]|1[0-2])$/.test(analysis.statementMonth || '')) matched.month = analysis.statementMonth;
-                            }
-                        } catch (e) {
-                            console.warn('Could not AI-parse Drive PDF statement:', sf.name, e);
-                            showToast(`Could not AI-parse "${sf.name}" — check your Gemini API key or use Re-Parse.`);
-                        }
-
-                        if (matched) {
-                            (matched.months || [{ year: matched.year, month: matched.month }]).forEach(ym => {
-                                const key = getChecklistKey(ym.year, matched.account, ym.month);
-                                checklistData[key] = 'uploaded';
-                                if (sf.webViewLink) checklistLinks[key] = sf.webViewLink;
-                            });
-                            if (extracted.length > 0) {
-                                const extMatch = (sf.name || '').match(/(\.[a-zA-Z0-9]+)$/);
-                                const ext = extMatch ? extMatch[1].toLowerCase() : '.pdf';
-                                const safeAccount = matched.account.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '');
-                                const targetName = (matched.months && matched.months.length > 1)
-                                    ? `${matched.months[0].year}-${matched.months[0].month}_to_${matched.months[matched.months.length - 1].year}-${matched.months[matched.months.length - 1].month}_${safeAccount}${ext}`
-                                    : `${matched.year}-${matched.month}_${safeAccount}${ext}`;
-                                if (targetName !== sf.name) {
-                                    const ok = await renameDriveFile(sf.id, targetName);
-                                    if (ok) sf.name = targetName;
-                                }
-                            }
-                            showToast(`Marked ${matched.account} (${(matched.months || [{ year: matched.year, month: matched.month }]).map(ym => `${ym.year}-${ym.month}`).join(', ')}) Done in Monthly Checklist!`);
-                        }
-
-                        uploadedStatements.unshift({
-                            id: nextStatementId++,
-                            fileName: sf.name,
-                            uploadedAt: new Date().toLocaleTimeString(),
-                            rawText: extracted.length > 0
-                                ? `Date,Description,Amount\n${extracted.map(t => `${normalizeDate(t.date)},"${String(t.description || '').replace(/"/g, '""')}",${Number(t.amount || 0).toFixed(2)}`).join('\n')}`
-                                : '(PDF statement synced from Drive — click Re-Parse if needed)',
-                            driveId: sf.id,
-                            driveUrl: sf.webViewLink || null
-                        });
-
-                        extracted.forEach(entry => {
-                            const amt = Number(entry.amount) || 0;
-                            const desc = String(entry.description || 'Bank Transaction').trim();
-                            const guess = categorizeByKeyword(desc, amt);
-                            pendingTransactions.push({
-                                pendingId: nextPendingId++,
-                                sourceFile: sf.name,
-                                date: normalizeDate(entry.date),
-                                description: desc,
-                                splitLabel: '',
-                                rawRow: { date: entry.date, description: desc, amount: String(amt) },
-                                enterprise: guess.enterprise,
-                                category: guess.category,
-                                outletTag: guessOutletTag(desc, guess.category),
-                                type: guess.type || (amt >= 0 ? 'Income' : 'Expense'),
-                                amount: Math.abs(amt),
-                                selected: true
-                            });
-                            stagedRowsCount++;
-                        });
-                    } else {
-                        const rawText = await blob.text();
-                        const parsed = parseStatementText(rawText);
-                        const matched = detectStatementChecklistMatch(sf.name, rawText);
-                        if (matched) {
-                            (matched.months || [{ year: matched.year, month: matched.month }]).forEach(ym => {
-                                const key = getChecklistKey(ym.year, matched.account, ym.month);
-                                checklistData[key] = 'uploaded';
-                                if (sf.webViewLink) checklistLinks[key] = sf.webViewLink;
-                            });
-                            if (parsed.length > 0) {
-                                const extMatch = (sf.name || '').match(/(\.[a-zA-Z0-9]+)$/);
-                                const ext = extMatch ? extMatch[1].toLowerCase() : '.csv';
-                                const safeAccount = matched.account.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '');
-                                const targetName = (matched.months && matched.months.length > 1)
-                                    ? `${matched.months[0].year}-${matched.months[0].month}_to_${matched.months[matched.months.length - 1].year}-${matched.months[matched.months.length - 1].month}_${safeAccount}${ext}`
-                                    : `${matched.year}-${matched.month}_${safeAccount}${ext}`;
-                                if (targetName !== sf.name) {
-                                    const ok = await renameDriveFile(sf.id, targetName);
-                                    if (ok) sf.name = targetName;
-                                }
-                            }
-                        }
-                        uploadedStatements.unshift({
-                            id: nextStatementId++,
-                            fileName: sf.name,
-                            uploadedAt: new Date().toLocaleTimeString(),
-                            rawText,
-                            driveId: sf.id,
-                            driveUrl: sf.webViewLink || null
-                        });
-                        parsed.forEach(entry => {
-                            const guess = categorizeByKeyword(entry.description, entry.amount);
-                            pendingTransactions.push({
-                                pendingId: nextPendingId++,
-                                sourceFile: sf.name,
-                                date: entry.date,
-                                description: entry.description,
-                                splitLabel: entry.splitLabel || '',
-                                rawRow: entry.rawRow || {},
-                                enterprise: guess.enterprise,
-                                category: guess.category,
-                                outletTag: guessOutletTag(entry.description, guess.category),
-                                type: guess.type || (entry.amount >= 0 ? 'Income' : 'Expense'),
-                                amount: Math.abs(entry.amount),
-                                selected: true
-                            });
-                            stagedRowsCount++;
-                        });
-                    }
-                    syncedStatementsCount++;
-                }
-
-                renderStatementLibrary();
-                renderReviewSection();
-                renderChecklist();
-                updateDashboard();
-
-                if (stagedRowsCount > 0) {
-                    const reviewSec = document.getElementById('reviewSection');
-                    if (reviewSec) reviewSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                }
-                if (matchedReceiptsCount === 0 && syncedStatementsCount === 0 && pendingReceipts.length === 0) {
-                    showToast(`Scanned Drive: found ${receiptFiles.length} receipt(s) & ${statementFiles.length} statement(s) — all already synced (or no transactions to match).`);
-                } else {
-                    const unmatchedNote = pendingReceipts.length > 0 ? ` (${pendingReceipts.length} unmatched receipt(s) shown below)` : '';
-                    showToast(`Synced ${matchedReceiptsCount} receipt(s) & ${syncedStatementsCount} statement(s) — staged ${stagedRowsCount} row(s)${unmatchedNote}!`);
-                }
-            } catch (err) {
-                console.error('Sync unmatched error:', err);
-                showToast(`Drive sync error: ${err.message || 'Could not scan Google Drive folders.'}`);
+                updateDriveStatusUI(true, 'Sync Failed', true);
+                showToast('Google Drive sync failed — click "Sync Failed" to retry or re-authorize.');
             } finally {
-                if (btn) {
-                    btn.disabled = false;
-                    btn.innerHTML = originalHtml;
+                driveSyncInProgress = false;
+                if (driveSyncPending) {
+                    driveSyncPending = false;
+                    scheduleDriveAutoSync();
                 }
             }
         };
@@ -2928,21 +2656,28 @@ Allowed Cost of Goods Sold categories: ${JSON.stringify(COGS_CATEGORIES)}.`;
                 </div>`);
             });
 
-            // Show unmatched receipts found in Drive in their own section
+            // Show unmatched receipts found in Drive or uploaded without a match in their own section
             if (pendingReceipts.length > 0) {
                 const receiptsListHtml = pendingReceipts.map((r, idx) => `
                 <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
-                    <span class="font-semibold text-farm-900 truncate">${escapeHtml(r.name)}</span>
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <span class="font-semibold text-farm-900 truncate">${escapeHtml(r.name)}</span>
+                            <span class="px-1.5 py-0.5 rounded bg-amber-200/80 text-amber-900 text-[10px] font-bold">No matching transaction</span>
+                        </div>
+                        ${(r.date || r.vendor || r.total) ? `<p class="text-[11px] text-sand-700 mt-0.5">${escapeHtml(r.date || 'No date')} &middot; ${escapeHtml(r.vendor || 'Unknown vendor')}${r.total ? ` (${formatCurrency(r.total)})` : ''}</p>` : ''}
+                    </div>
                     <div class="flex items-center gap-2">
+                        <button type="button" onclick="createTransactionFromReceipt(${idx})" class="px-2.5 py-1 rounded-lg bg-farm-600 hover:bg-farm-700 text-white text-[11px] font-semibold">+ Create Transaction</button>
                         ${r.driveUrl ? `<a href="${escapeHtml(r.driveUrl)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg bg-white border border-sand-300 hover:bg-sand-100 text-farm-900 text-[11px] font-semibold">Open in Drive ↗</a>` : ''}
-                        <button type="button" onclick="pendingReceipts.splice(${idx}, 1); renderReviewSection();" class="text-rose-600 hover:text-rose-800 font-bold text-xs">Dismiss</button>
+                        <button type="button" onclick="pendingReceipts.splice(${idx}, 1); renderReviewSection(); renderChecklistAllLists();" class="text-rose-600 hover:text-rose-800 font-bold text-xs">Dismiss</button>
                     </div>
                 </div>`).join('');
 
                 groupsHtml.push(`
                 <div class="border border-amber-200 rounded-xl overflow-hidden bg-amber-50/40">
                     <div class="bg-amber-100/70 border-b border-amber-200 px-3.5 py-2 flex items-center justify-between gap-2">
-                        <span class="text-xs font-bold text-amber-900">Unmatched Drive Receipts (no matching transaction yet)</span>
+                        <span class="text-xs font-bold text-amber-900">Unmatched Receipts (no matching transaction yet)</span>
                         <span class="text-[11px] font-semibold text-amber-800 whitespace-nowrap">${pendingReceipts.length} file${pendingReceipts.length === 1 ? '' : 's'}</span>
                     </div>
                     <div class="divide-y divide-amber-100">${receiptsListHtml}</div>
@@ -3369,7 +3104,29 @@ If it is a "receipt", return documentType "receipt", fill in vendor (clean busin
 
             const saveAsReceipt = async (dataUrl, aiInfo = null) => {
                 const match = findBestTransactionMatchForReceipt(file.name, aiInfo);
-                if (!match) return showToast('No matching transaction found to attach receipt.');
+                if (!match) {
+                    const renamedFile = buildRenamedReceiptFile(file, null, aiInfo);
+                    let driveInfo = null;
+                    if (driveAccessToken) {
+                        driveInfo = await uploadOriginalFileToDrive(renamedFile, 'Receipts');
+                    } else {
+                        showToast('Saved locally — connect Google Drive to upload unmatched receipt.');
+                    }
+                    pendingReceipts.unshift({
+                        name: renamedFile.name,
+                        type: renamedFile.type,
+                        url: dataUrl,
+                        driveId: driveInfo ? driveInfo.id : null,
+                        driveUrl: driveInfo ? driveInfo.webViewLink : null,
+                        vendor: (aiInfo && aiInfo.vendor) ? aiInfo.vendor : '',
+                        date: (aiInfo && aiInfo.date && /^\d{4}-\d{2}-\d{2}$/.test(aiInfo.date)) ? aiInfo.date : '',
+                        total: (aiInfo && Number(aiInfo.total) > 0) ? Number(aiInfo.total) : 0
+                    });
+                    renderReviewSection();
+                    renderChecklistAllLists();
+                    showToast(`Uploaded "${renamedFile.name}" (no matching transaction) — click "+ Create Transaction" to log it.`);
+                    return;
+                }
                 const renamedFile = buildRenamedReceiptFile(file, match, aiInfo);
                 let driveInfo = null;
                 if (driveAccessToken) {
@@ -3770,12 +3527,73 @@ If it is a "receipt", return documentType "receipt", fill in vendor (clean busin
         });
 
         // Add Modal
+        let pendingReceiptToAttachIdx = null;
+        window.createTransactionFromReceipt = (idx) => {
+            const r = pendingReceipts[idx];
+            if (!r) return;
+            pendingReceiptToAttachIdx = idx;
+            const modal = document.getElementById('txModal');
+            if (!modal) return;
+            const dateEl = document.getElementById('txDate');
+            const typeEl = document.getElementById('txType');
+            const descEl = document.getElementById('txDescription');
+            const amtEl = document.getElementById('txAmount');
+            if (dateEl) dateEl.value = r.date || new Date().toISOString().slice(0, 10);
+            if (typeEl) {
+                typeEl.value = 'Expense';
+                populateCategorySelect('Expense');
+            }
+            if (descEl) descEl.value = r.vendor || r.name.replace(/\.[^.]+$/, '').replace(/_/g, ' ');
+            if (amtEl) amtEl.value = r.total > 0 ? Number(r.total).toFixed(2) : '';
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        };
+
         const txModal = document.getElementById('txModal');
         addListener('openModalBtn', 'click', () => {
+            pendingReceiptToAttachIdx = null;
             if (!txModal) return;
             const dateEl = document.getElementById('txDate');
             if (dateEl) dateEl.value = new Date().toISOString().slice(0, 10);
             txModal.classList.remove('hidden'); txModal.classList.add('flex');
+        });
+        addListener('closeModalBtn', 'click', () => { pendingReceiptToAttachIdx = null; if (txModal) { txModal.classList.add('hidden'); txModal.classList.remove('flex'); } });
+        addListener('cancelModalBtn', 'click', () => { pendingReceiptToAttachIdx = null; if (txModal) { txModal.classList.add('hidden'); txModal.classList.remove('flex'); } });
+        addListener('txType', 'change', (e) => populateCategorySelect(e.target.value));
+        addListener('txForm', 'submit', (e) => {
+            e.preventDefault();
+            let attachedReceipt = null;
+            if (pendingReceiptToAttachIdx !== null && pendingReceipts[pendingReceiptToAttachIdx]) {
+                const r = pendingReceipts[pendingReceiptToAttachIdx];
+                attachedReceipt = {
+                    name: r.name,
+                    type: r.type,
+                    url: r.url,
+                    driveId: r.driveId || null,
+                    driveUrl: r.driveUrl || null
+                };
+                pendingReceipts.splice(pendingReceiptToAttachIdx, 1);
+                pendingReceiptToAttachIdx = null;
+            }
+            transactions.push({
+                id: nextId++,
+                date: document.getElementById('txDate').value,
+                type: document.getElementById('txType').value,
+                description: document.getElementById('txDescription').value.trim(),
+                enterprise: document.getElementById('txEnterprise').value,
+                category: document.getElementById('txCategory').value,
+                outletTag: document.getElementById('txOutletTag').value.trim(),
+                amount: parseFloat(document.getElementById('txAmount').value),
+                verified: true,
+                source: 'Manual',
+                receipt: attachedReceipt
+            });
+            e.target.reset();
+            if (txModal) { txModal.classList.add('hidden'); txModal.classList.remove('flex'); }
+            renderReviewSection();
+            renderChecklist();
+            updateDashboard();
+            showToast(attachedReceipt ? 'Transaction created & receipt attached!' : 'Transaction added to ledger!');
         });
         addListener('closeModalBtn', 'click', () => { if (txModal) { txModal.classList.add('hidden'); txModal.classList.remove('flex'); } });
         addListener('cancelModalBtn', 'click', () => { if (txModal) { txModal.classList.add('hidden'); txModal.classList.remove('flex'); } });
@@ -4178,45 +3996,149 @@ If it is a "receipt", return documentType "receipt", fill in vendor (clean busin
                     stListEl.innerHTML = `<p class="text-xs text-sand-700 italic py-2">No statements uploaded yet.</p>`;
                 } else {
                     stListEl.innerHTML = uploadedStatements.map(st => {
+                        const isDrive = Boolean(st.driveId || st.driveUrl);
+                        const popoutBtn = isDrive
+                            ? `<button type="button" onclick="openDrivePopout(${JSON.stringify(st.driveId || '')}, ${JSON.stringify(st.driveUrl || '')}, ${JSON.stringify(st.fileName || 'Statement')})" class="px-2.5 py-1 rounded-lg bg-farm-50 border border-farm-200 hover:bg-farm-100 text-farm-900 text-[11px] font-semibold whitespace-nowrap">Pop-out</button>`
+                            : `<button type="button" onclick="openStatementViewer(${st.id})" class="px-2.5 py-1 rounded-lg bg-farm-50 border border-farm-200 hover:bg-farm-100 text-farm-900 text-[11px] font-semibold whitespace-nowrap">Pop-out</button>`;
                         const driveBtn = st.driveUrl
                             ? `<a href="${escapeHtml(st.driveUrl)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-800 text-[11px] font-semibold whitespace-nowrap">↗ Drive</a>`
-                            : `<button type="button" onclick="openStatementViewer(${st.id})" class="px-2.5 py-1 rounded-lg bg-white border border-sand-300 hover:bg-sand-100 text-farm-900 text-[11px] font-semibold whitespace-nowrap">View</button>`;
+                            : '';
                         return `<div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-sand-200 rounded-xl px-3 py-2 text-xs">
                             <div class="min-w-0">
                                 <p class="font-semibold text-farm-900 truncate">${escapeHtml(st.fileName)}</p>
-                                <p class="text-[11px] text-sand-700">Uploaded ${escapeHtml(st.uploadedAt || '—')}</p>
+                                <p class="text-[11px] text-sand-700 truncate">Uploaded ${escapeHtml(st.uploadedAt || '')}</p>
                             </div>
-                            <div class="flex items-center gap-1.5">${driveBtn}</div>
+                            <div class="flex items-center gap-1.5">
+                                ${popoutBtn}
+                                ${driveBtn}
+                            </div>
                         </div>`;
                     }).join('');
                 }
             }
 
-            // 2. All Receipts
+            // 2. All Receipts (matched + unmatched)
             const rcCountEl = document.getElementById('checklistAllReceiptsCount');
             const rcListEl = document.getElementById('checklistAllReceiptsList');
             if (rcCountEl && rcListEl) {
                 const receipts = transactions
                     .filter(tx => tx.receipt)
                     .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-                rcCountEl.textContent = `${receipts.length} file${receipts.length === 1 ? '' : 's'}`;
-                if (receipts.length === 0) {
+                const totalCount = receipts.length + pendingReceipts.length;
+                rcCountEl.textContent = `${totalCount} file${totalCount === 1 ? '' : 's'}`;
+                if (totalCount === 0) {
                     rcListEl.innerHTML = `<p class="text-xs text-sand-700 italic py-2">No receipts attached yet.</p>`;
                 } else {
-                    rcListEl.innerHTML = receipts.map(tx => {
+                    const unmatchedHtml = pendingReceipts.map((r, idx) => {
+                        const isDrive = Boolean(r.driveId || r.driveUrl);
+                        const popoutBtn = isDrive
+                            ? `<button type="button" onclick="openDrivePopout(${JSON.stringify(r.driveId || '')}, ${JSON.stringify(r.driveUrl || '')}, ${JSON.stringify(r.name || 'Receipt')})" class="px-2.5 py-1 rounded-lg bg-farm-50 border border-farm-200 hover:bg-farm-100 text-farm-900 text-[11px] font-semibold whitespace-nowrap">Pop-out</button>`
+                            : '';
+                        const driveBtn = r.driveUrl
+                            ? `<a href="${escapeHtml(r.driveUrl)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-800 text-[11px] font-semibold whitespace-nowrap">↗ Drive</a>`
+                            : '';
+                        return `<div class="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-xs">
+                            <div class="min-w-0">
+                                <div class="flex items-center gap-1.5 flex-wrap">
+                                    <p class="font-semibold text-farm-900 truncate">${escapeHtml(r.name)}</p>
+                                    <span class="px-1.5 py-0.5 rounded bg-amber-200 text-amber-900 text-[10px] font-bold">No matching transaction</span>
+                                </div>
+                                <p class="text-[11px] text-sand-700 truncate">${escapeHtml(r.date || 'No date')} &middot; ${escapeHtml(r.vendor || 'Unknown vendor')}${r.total ? ` (${formatCurrency(r.total)})` : ''}</p>
+                            </div>
+                            <div class="flex items-center gap-1.5">
+                                <button type="button" onclick="createTransactionFromReceipt(${idx})" class="px-2.5 py-1 rounded-lg bg-farm-600 hover:bg-farm-700 text-white text-[11px] font-semibold whitespace-nowrap">+ Create Tx</button>
+                                <button type="button" onclick="renamePendingReceipt(${idx})" class="px-2.5 py-1 rounded-lg bg-white border border-sand-300 hover:bg-sand-100 text-farm-900 text-[11px] font-semibold whitespace-nowrap">Rename</button>
+                                ${popoutBtn}
+                                ${driveBtn}
+                            </div>
+                        </div>`;
+                    }).join('');
+
+                    const matchedHtml = receipts.map(tx => {
+                        const isDrive = Boolean(tx.receipt.driveId || tx.receipt.driveUrl);
+                        const popoutBtn = isDrive
+                            ? `<button type="button" onclick="openDrivePopout(${JSON.stringify(tx.receipt.driveId || '')}, ${JSON.stringify(tx.receipt.driveUrl || '')}, ${JSON.stringify(tx.receipt.name || 'Receipt')})" class="px-2.5 py-1 rounded-lg bg-farm-50 border border-farm-200 hover:bg-farm-100 text-farm-900 text-[11px] font-semibold whitespace-nowrap">Pop-out</button>`
+                            : `<button type="button" onclick="openReceiptModal(${tx.id})" class="px-2.5 py-1 rounded-lg bg-farm-50 border border-farm-200 hover:bg-farm-100 text-farm-900 text-[11px] font-semibold whitespace-nowrap">Pop-out</button>`;
                         const driveBtn = tx.receipt.driveUrl
                             ? `<a href="${escapeHtml(tx.receipt.driveUrl)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-800 text-[11px] font-semibold whitespace-nowrap">↗ Drive</a>`
-                            : `<button type="button" onclick="openReceiptModal(${tx.id})" class="px-2.5 py-1 rounded-lg bg-white border border-sand-300 hover:bg-sand-100 text-farm-900 text-[11px] font-semibold whitespace-nowrap">Preview</button>`;
+                            : '';
                         return `<div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-sand-200 rounded-xl px-3 py-2 text-xs">
                             <div class="min-w-0">
                                 <p class="font-semibold text-farm-900 truncate">${escapeHtml(tx.receipt.name)}</p>
                                 <p class="text-[11px] text-sand-700 truncate">${escapeHtml(tx.date || 'No date')} &middot; ${escapeHtml(tx.description)} (${formatCurrency(tx.amount)})</p>
                             </div>
-                            <div class="flex items-center gap-1.5">${driveBtn}</div>
+                            <div class="flex items-center gap-1.5">
+                                <button type="button" onclick="renameTransactionReceipt(${tx.id})" class="px-2.5 py-1 rounded-lg bg-white border border-sand-300 hover:bg-sand-100 text-farm-900 text-[11px] font-semibold whitespace-nowrap">Rename</button>
+                                ${popoutBtn}
+                                ${driveBtn}
+                            </div>
                         </div>`;
                     }).join('');
+
+                    rcListEl.innerHTML = unmatchedHtml + matchedHtml;
                 }
             }
+        };
+
+        window.openDrivePopout = (driveId, driveUrl, title) => {
+            const modal = document.getElementById('drivePopoutModal');
+            const titleEl = document.getElementById('drivePopoutTitle');
+            const frame = document.getElementById('drivePopoutFrame');
+            const extLink = document.getElementById('drivePopoutExternalLink');
+            if (!modal || !frame) return;
+
+            let id = driveId || '';
+            if (!id && driveUrl) {
+                const m = String(driveUrl).match(/\/d\/([a-zA-Z0-9_-]+)/) || String(driveUrl).match(/[?&]id=([a-zA-Z0-9_-]+)/);
+                if (m) id = m[1];
+            }
+            const previewUrl = id ? `https://drive.google.com/file/d/${encodeURIComponent(id)}/preview` : (driveUrl || 'about:blank');
+
+            if (titleEl) titleEl.textContent = title || 'Document Preview';
+            if (extLink) extLink.href = driveUrl || previewUrl;
+            frame.src = previewUrl;
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        };
+
+        window.closeDrivePopout = () => {
+            const modal = document.getElementById('drivePopoutModal');
+            const frame = document.getElementById('drivePopoutFrame');
+            if (frame) frame.src = 'about:blank';
+            if (modal) {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }
+        };
+
+        window.renamePendingReceipt = async (idx) => {
+            const r = pendingReceipts[idx];
+            if (!r) return;
+            const nextName = window.prompt('Enter new filename for this receipt:', r.name);
+            if (!nextName || !nextName.trim() || nextName.trim() === r.name) return;
+            const trimmed = nextName.trim();
+            r.name = trimmed;
+            if (r.driveId && driveAccessToken && typeof renameDriveFile === 'function') {
+                await renameDriveFile(r.driveId, trimmed);
+            }
+            renderReviewSection();
+            renderChecklistAllLists();
+            showToast(`Renamed receipt to "${trimmed}".`);
+        };
+
+        window.renameTransactionReceipt = async (txId) => {
+            const tx = transactions.find(t => t.id === txId);
+            if (!tx || !tx.receipt) return;
+            const nextName = window.prompt('Enter new filename for this receipt:', tx.receipt.name);
+            if (!nextName || !nextName.trim() || nextName.trim() === tx.receipt.name) return;
+            const trimmed = nextName.trim();
+            tx.receipt.name = trimmed;
+            if (tx.receipt.driveId && driveAccessToken && typeof renameDriveFile === 'function') {
+                await renameDriveFile(tx.receipt.driveId, trimmed);
+            }
+            renderChecklist();
+            updateDashboard();
+            showToast(`Renamed receipt to "${trimmed}".`);
         };
 
         // Initial Render
