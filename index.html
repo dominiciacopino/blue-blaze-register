@@ -291,24 +291,8 @@
                     <button type="button" id="reparseFeedbackBtn" class="px-3.5 py-2 rounded-xl bg-farm-800 hover:bg-farm-700 text-white text-xs font-semibold whitespace-nowrap">Re-Parse with AI</button>
                 </div>
 
-                <div class="overflow-x-auto border border-sand-200 rounded-xl">
-                    <table class="w-full text-xs">
-                        <thead class="bg-sand-100 text-sand-700 uppercase text-[10px] tracking-wider">
-                            <tr>
-                                <th class="px-3 py-2 text-center w-10">Add</th>
-                                <th class="px-3 py-2 text-left">Date</th>
-                                <th class="px-3 py-2 text-left">Description</th>
-                                <th class="px-3 py-2 text-left">Type</th>
-                                <th class="px-3 py-2 text-left">Enterprise</th>
-                                <th class="px-3 py-2 text-left">Category</th>
-                                <th class="px-3 py-2 text-left">Outlet Tag</th>
-                                <th class="px-3 py-2 text-right">Amount</th>
-                                <th class="px-3 py-2 text-center w-10">Del</th>
-                            </tr>
-                        </thead>
-                        <tbody id="reviewTableBody" class="divide-y divide-sand-100"></tbody>
-                    </table>
-                </div>
+                <!-- Separate sections rendered per uploaded statement / receipt -->
+                <div id="reviewGroupsContainer" class="space-y-4"></div>
             </div>
 
             <!-- Uploaded Statements Library -->
@@ -329,6 +313,13 @@
                     <p id="ledgerSectionSubtitle" class="text-xs text-sand-700">Farm income &amp; sales entries. Switch tabs to view Expenses &amp; COGS or Transfers.</p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" id="undoLedgerBtn" onclick="undoLastLedgerChange()" class="hidden px-3 py-1.5 rounded-xl bg-white hover:bg-sand-100 text-farm-900 border border-sand-300 text-xs font-semibold flex items-center gap-1" title="Undo the last ledger change">
+                        &#8630; Undo
+                    </button>
+                    <button type="button" id="healthCheckBtn" onclick="openHealthCheckModal()" class="px-3 py-1.5 rounded-xl bg-farm-50 hover:bg-farm-100 text-farm-900 border border-farm-200 text-xs font-semibold flex items-center gap-1" title="Scan ledger for missing dates, duplicates, and category mismatches">
+                        Health Check
+                        <span id="healthCheckBadge" class="hidden ml-0.5 px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-bold">0</span>
+                    </button>
                     <button type="button" id="verifyAllBtn" class="hidden px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-semibold">
                         Verify All (<span id="verifyAllCount">0</span>)
                     </button>
@@ -674,6 +665,85 @@
         </div>
     </div>
 
+    <!-- Edit Transaction Modal (Safe Validated Editing) -->
+    <div id="editTxModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 p-4">
+        <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 class="text-base font-bold text-farm-900">Edit Transaction</h3>
+                <button type="button" onclick="closeEditTxModal()" class="text-sand-700 hover:text-farm-900 text-xl font-bold leading-none">&times;</button>
+            </div>
+            <form id="editTxForm" class="space-y-3 text-xs">
+                <input type="hidden" id="editTxId">
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label for="editTxDate" class="block font-semibold text-sand-700 mb-1">Date</label>
+                        <input type="date" id="editTxDate" required class="w-full rounded-xl border border-sand-300 bg-sand-50 px-3 py-2">
+                    </div>
+                    <div>
+                        <label for="editTxType" class="block font-semibold text-sand-700 mb-1">Type</label>
+                        <select id="editTxType" onchange="populateEditCategorySelect(this.value)" class="w-full rounded-xl border border-sand-300 bg-sand-50 px-3 py-2">
+                            <option value="Income">Income</option>
+                            <option value="Expense">Expense</option>
+                            <option value="Cost of Goods Sold">Cost of Goods Sold</option>
+                            <option value="Transfer">Transfer (Excluded from P&amp;L)</option>
+                        </select>
+                    </div>
+                </div>
+                <div>
+                    <label for="editTxDescription" class="block font-semibold text-sand-700 mb-1">Description / Vendor</label>
+                    <input type="text" id="editTxDescription" required class="w-full rounded-xl border border-sand-300 bg-sand-50 px-3 py-2">
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label for="editTxEnterprise" class="block font-semibold text-sand-700 mb-1">Enterprise</label>
+                        <select id="editTxEnterprise" class="w-full rounded-xl border border-sand-300 bg-sand-50 px-3 py-2">
+                            <option value="Cut Flowers">Cut Flowers</option>
+                            <option value="Pork">Pork</option>
+                            <option value="Unspecified">Unspecified</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="editTxAmount" class="block font-semibold text-sand-700 mb-1">Amount ($)</label>
+                        <input type="number" id="editTxAmount" step="0.01" min="0.01" required class="w-full rounded-xl border border-sand-300 bg-sand-50 px-3 py-2">
+                    </div>
+                </div>
+                <div>
+                    <label for="editTxCategory" class="block font-semibold text-sand-700 mb-1">Category</label>
+                    <select id="editTxCategory" class="w-full rounded-xl border border-sand-300 bg-sand-50 px-3 py-2"></select>
+                </div>
+                <div>
+                    <label for="editTxOutletTag" class="block font-semibold text-sand-700 mb-1">Outlet Tag (optional)</label>
+                    <select id="editTxOutletTag" class="w-full rounded-xl border border-sand-300 bg-sand-50 px-3 py-2"></select>
+                </div>
+                <label class="flex items-center gap-2 pt-1 cursor-pointer">
+                    <input type="checkbox" id="editTxVerified" class="w-4 h-4 rounded border-sand-300 accent-farm-600">
+                    <span class="font-semibold text-sand-800">Verified</span>
+                </label>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" onclick="closeEditTxModal()" class="px-4 py-2 rounded-xl border border-sand-300 text-xs font-semibold text-sand-700 hover:bg-sand-100">Cancel</button>
+                    <button type="submit" class="px-4 py-2 rounded-xl bg-farm-600 hover:bg-farm-700 text-xs font-semibold text-white">Save Changes</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Ledger Health Check Modal -->
+    <div id="healthCheckModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 p-4" onclick="if(event.target===this) closeHealthCheckModal()">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col p-6 space-y-4">
+            <div class="flex items-center justify-between border-b border-sand-200 pb-3">
+                <div>
+                    <h3 class="text-base font-bold text-farm-900">Ledger Health Check</h3>
+                    <p class="text-xs text-sand-700">Automatic scan for missing dates, $0 amounts, duplicates, and category mismatches.</p>
+                </div>
+                <button type="button" onclick="closeHealthCheckModal()" class="text-sand-700 hover:text-farm-900 text-2xl font-bold leading-none px-2">&times;</button>
+            </div>
+            <div id="healthCheckContent" class="overflow-y-auto space-y-3 text-xs flex-1"></div>
+            <div class="flex justify-end pt-2 border-t border-sand-200">
+                <button type="button" onclick="closeHealthCheckModal()" class="px-4 py-2 rounded-xl bg-farm-600 hover:bg-farm-700 text-white text-xs font-semibold">Done</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Toast Notification -->
     <div id="toast" class="fixed bottom-5 right-5 z-50 hidden items-center gap-2.5 px-4 py-3 rounded-xl bg-farm-800 text-white text-sm font-medium shadow-lg">
         <span id="toastMessage">Saved!</span>
@@ -869,6 +939,7 @@
         let nextId = 1;
         let pendingTransactions = [];
         let nextPendingId = 1;
+        let pendingReceipts = [];
         let uploadedStatements = [];
         let nextStatementId = 1;
         let currentViewerStatement = null;
@@ -878,7 +949,45 @@
         let pendingDeleteIds = [];
         let ledgerDateSortDir = 'desc'; // 'desc' = newest first, 'asc' = oldest first
         let activeLedgerView = 'income'; // 'income' | 'expense' | 'transfer' | 'all'
+        let ledgerUndoStack = []; // stores up to 15 automatic snapshots before destructive/bulk edits
 
+        const saveUndoSnapshot = (label = 'Change') => {
+            try {
+                ledgerUndoStack.push({
+                    label,
+                    transactions: JSON.parse(JSON.stringify(transactions)),
+                    nextId
+                });
+                if (ledgerUndoStack.length > 15) ledgerUndoStack.shift();
+                updateUndoButtonUI();
+            } catch (e) {
+                console.warn('Could not save undo snapshot:', e);
+            }
+        };
+
+        const updateUndoButtonUI = () => {
+            const btn = document.getElementById('undoLedgerBtn');
+            if (!btn) return;
+            if (ledgerUndoStack.length > 0) {
+                const last = ledgerUndoStack[ledgerUndoStack.length - 1];
+                btn.classList.remove('hidden');
+                btn.title = `Undo: ${last.label} (${ledgerUndoStack.length} saved)`;
+            } else {
+                btn.classList.add('hidden');
+            }
+        };
+
+        window.undoLastLedgerChange = () => {
+            if (ledgerUndoStack.length === 0) return showToast('Nothing to undo.');
+            const snap = ledgerUndoStack.pop();
+            transactions = snap.transactions;
+            nextId = snap.nextId;
+            selectedLedgerIds.clear();
+            lastCheckedLedgerId = null;
+            updateUndoButtonUI();
+            updateDashboard();
+            showToast(`Undid: ${snap.label}`);
+        };
         // --- Monthly Upload Checklist State ---
         const DEFAULT_CHECKLIST_ACCOUNTS = [
             'Business Checking Statement',
@@ -1171,7 +1280,17 @@
 
                 for (const rf of newReceipts) {
                     const match = findBestTransactionMatchForReceipt(rf.name);
-                    if (!match) continue;
+                    if (!match) {
+                        if (!pendingReceipts.some(r => r.driveId === rf.id)) {
+                            pendingReceipts.push({
+                                name: rf.name,
+                                driveId: rf.id,
+                                driveUrl: rf.webViewLink || '',
+                                mimeType: rf.mimeType || ''
+                            });
+                        }
+                        continue;
+                    }
                     const extMatch = (rf.name || '').match(/(\.[a-zA-Z0-9]+)$/);
                     const ext = extMatch ? extMatch[1].toLowerCase() : '.jpg';
                     const dateStr = (match.date && /^\d{4}-\d{2}-\d{2}$/.test(match.date))
@@ -1267,6 +1386,7 @@
                             const guess = categorizeByKeyword(desc, amt);
                             pendingTransactions.push({
                                 pendingId: nextPendingId++,
+                                sourceFile: sf.name,
                                 date: normalizeDate(entry.date),
                                 description: desc,
                                 splitLabel: '',
@@ -1315,6 +1435,7 @@
                             const guess = categorizeByKeyword(entry.description, entry.amount);
                             pendingTransactions.push({
                                 pendingId: nextPendingId++,
+                                sourceFile: sf.name,
                                 date: entry.date,
                                 description: entry.description,
                                 splitLabel: entry.splitLabel || '',
@@ -1341,11 +1462,11 @@
                     const reviewSec = document.getElementById('reviewSection');
                     if (reviewSec) reviewSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }
-
-                if (matchedReceiptsCount === 0 && syncedStatementsCount === 0) {
+                if (matchedReceiptsCount === 0 && syncedStatementsCount === 0 && pendingReceipts.length === 0) {
                     showToast(`Scanned Drive: found ${receiptFiles.length} receipt(s) & ${statementFiles.length} statement(s) — all already synced (or no transactions to match).`);
                 } else {
-                    showToast(`Synced ${matchedReceiptsCount} receipt(s) & ${syncedStatementsCount} statement(s) — staged ${stagedRowsCount} row(s) for review!`);
+                    const unmatchedNote = pendingReceipts.length > 0 ? ` (${pendingReceipts.length} unmatched receipt(s) shown below)` : '';
+                    showToast(`Synced ${matchedReceiptsCount} receipt(s) & ${syncedStatementsCount} statement(s) — staged ${stagedRowsCount} row(s)${unmatchedNote}!`);
                 }
             } catch (err) {
                 console.error('Sync unmatched error:', err);
@@ -1898,63 +2019,50 @@
                         const isTransfer = tx.type === 'Transfer';
                         const hasReceipt = Boolean(tx.receipt);
                         const isSelected = selectedLedgerIds.has(tx.id);
-                        const cats = getCategoriesForType(tx.type);
-                        if (tx.category && !cats.includes(tx.category)) cats.unshift(tx.category);
-                        const catOptions = cats.map(c => `<option value="${escapeHtml(c)}" ${tx.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('');
-                        const entOptions = ['Cut Flowers', 'Pork', 'Unspecified'].map(e => `<option value="${e}" ${tx.enterprise === e ? 'selected' : ''}>${e}</option>`).join('');
-                        const typeOptions = ['Income', 'Expense', 'Cost of Goods Sold', 'Transfer'].map(t => `<option value="${t}" ${tx.type === t ? 'selected' : ''}>${t}</option>`).join('');
-                        const outletTags = getAllOutletTags();
-                        if (tx.outletTag && !outletTags.includes(tx.outletTag)) outletTags.unshift(tx.outletTag);
-                        const outletOptions = `<option value="" ${!tx.outletTag ? 'selected' : ''}>+ Tag</option>` + outletTags.map(o => `<option value="${escapeHtml(o)}" ${tx.outletTag === o ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('');
-                        const typeSelectCls = isInc
+                        const typeBadgeCls = isInc
                             ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                             : (isTransfer
                                 ? 'bg-slate-100 border-slate-300 text-slate-700'
                                 : (tx.type === 'Cost of Goods Sold' ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-rose-50 border-rose-200 text-rose-800'));
                         const amtColorCls = isInc ? 'text-farm-700' : (isTransfer ? 'text-slate-600' : 'text-rose-700');
-                        const inputDateVal = normalizeDateForInput(tx.date);
-                        const dateMissingCls = !inputDateVal ? 'border-amber-400 bg-amber-50' : 'border-sand-200 bg-white';
+                        const displayDate = normalizeDateForInput(tx.date);
+                        const dateHtml = displayDate
+                            ? `<span class="text-[11px] font-medium text-sand-800">${escapeHtml(displayDate)}</span>`
+                            : `<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold">Missing</span>`;
+                        const outletHtml = tx.outletTag
+                            ? `<span class="inline-flex items-center px-2 py-0.5 rounded-lg border text-[11px] font-medium ${getOutletTagBadgeClass(tx.outletTag)}">${escapeHtml(tx.outletTag)}</span>`
+                            : `<span class="text-[11px] text-sand-400">&mdash;</span>`;
                         return `
                         <tr class="hover:bg-sand-50/70 transition-colors ${!tx.verified ? 'bg-amber-50/50' : ''} ${isSelected ? 'bg-rose-50/40' : ''}">
                             <td class="px-2 py-2.5 text-center">
                                 <input type="checkbox" ${isSelected ? 'checked' : ''} onclick="toggleLedgerSelection(${tx.id}, this.checked, event)" class="w-4 h-4 rounded border-sand-300 accent-farm-600 cursor-pointer" title="Select transaction (Shift+click for range)">
                             </td>
                             <td class="px-2 py-2.5 text-center">
-                                <input type="checkbox" ${tx.verified ? 'checked' : ''} onchange="toggleVerified(${tx.id})" class="w-4 h-4 rounded border-sand-300 accent-farm-600 cursor-pointer">
+                                <input type="checkbox" ${tx.verified ? 'checked' : ''} onchange="toggleVerified(${tx.id})" class="w-4 h-4 rounded border-sand-300 accent-farm-600 cursor-pointer" title="${tx.verified ? 'Verified' : 'Mark verified'}">
                             </td>
-                            <td class="px-2.5 py-2.5 whitespace-nowrap">
-                                <input type="date" value="${escapeHtml(inputDateVal)}" onchange="updateTransactionField(${tx.id}, 'date', this.value)" class="rounded-lg border ${dateMissingCls} px-2 py-1 text-[11px] font-medium text-sand-800 focus:outline-none focus:ring-2 focus:ring-farm-500 hover:border-farm-500 transition-colors" title="${!inputDateVal ? 'Missing date — click to set' : 'Edit date'}">
-                            </td>
+                            <td class="px-2.5 py-2.5 whitespace-nowrap">${dateHtml}</td>
                             <td class="px-2.5 py-2.5">
-                                <div class="flex items-center gap-1">
-                                    <input type="text" value="${escapeHtml(tx.description)}" onchange="updateTransactionField(${tx.id}, 'description', this.value.trim())" class="w-full min-w-[160px] rounded-lg border border-sand-200 bg-white px-2 py-1 text-[11px] font-medium text-farm-900 focus:outline-none focus:ring-2 focus:ring-farm-500 hover:border-farm-500 transition-colors" title="Edit description">
+                                <div class="flex items-center gap-1.5">
+                                    <span class="text-[11px] font-semibold text-farm-900">${escapeHtml(tx.description)}</span>
                                     ${!tx.verified ? '<span class="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800">AI</span>' : ''}
                                 </div>
                             </td>
+                            <td class="px-2.5 py-2.5 whitespace-nowrap text-[11px] text-sand-800">${escapeHtml(tx.enterprise || 'Unspecified')}</td>
+                            <td class="px-2.5 py-2.5 whitespace-nowrap text-[11px] text-sand-800">${escapeHtml(tx.category || '')}</td>
+                            <td class="px-2.5 py-2.5 whitespace-nowrap">${outletHtml}</td>
                             <td class="px-2.5 py-2.5 whitespace-nowrap">
-                                <select onchange="updateTransactionField(${tx.id}, 'enterprise', this.value)" class="rounded-lg border border-sand-200 bg-white px-2 py-1 text-[11px] font-medium text-sand-800 focus:outline-none focus:ring-2 focus:ring-farm-500 hover:border-farm-500 transition-colors" title="Change enterprise">${entOptions}</select>
+                                <span class="inline-flex items-center px-2 py-0.5 rounded-lg border text-[10px] font-semibold ${typeBadgeCls}">${escapeHtml(tx.type)}</span>
                             </td>
-                            <td class="px-2.5 py-2.5 whitespace-nowrap">
-                                <select onchange="updateTransactionCategory(${tx.id}, this.value)" class="max-w-[200px] rounded-lg border border-sand-200 bg-white px-2 py-1 text-[11px] font-medium text-sand-800 focus:outline-none focus:ring-2 focus:ring-farm-500 hover:border-farm-500 transition-colors" title="Change category">${catOptions}</select>
-                            </td>
-                            <td class="px-2.5 py-2.5 whitespace-nowrap">
-                                <select onchange="updateTransactionOutletTag(${tx.id}, this.value)" class="max-w-[200px] rounded-lg border px-2 py-1 text-[11px] font-medium focus:outline-none focus:ring-2 focus:ring-farm-500 transition-colors ${tx.outletTag ? getOutletTagBadgeClass(tx.outletTag) : 'border-dashed border-sand-300 bg-white text-sand-700 hover:border-farm-500'}" title="Sales outlet tag">${outletOptions}</select>
-                            </td>
-                            <td class="px-2.5 py-2.5 whitespace-nowrap">
-                                <select onchange="updateTransactionField(${tx.id}, 'type', this.value)" class="rounded-lg border px-2 py-1 text-[11px] font-semibold focus:outline-none focus:ring-2 focus:ring-farm-500 transition-colors ${typeSelectCls}" title="Change type">${typeOptions}</select>
-                            </td>
-                            <td class="px-2.5 py-2.5 text-right whitespace-nowrap">
-                                <div class="inline-flex items-center justify-end gap-0.5">
-                                    <span class="text-[11px] font-semibold ${amtColorCls}">${isTransfer ? '⇄$' : (isInc ? '+$' : '-$')}</span>
-                                    <input type="number" step="0.01" min="0" value="${Number(tx.amount || 0).toFixed(2)}" onchange="updateTransactionField(${tx.id}, 'amount', Math.abs(parseFloat(this.value) || 0))" class="w-20 text-right rounded-lg border border-sand-200 bg-white px-1.5 py-1 text-[11px] font-semibold ${amtColorCls} focus:outline-none focus:ring-2 focus:ring-farm-500 hover:border-farm-500 transition-colors" title="Edit amount">
-                                </div>
+                            <td class="px-2.5 py-2.5 text-right whitespace-nowrap text-[11px] font-bold ${amtColorCls}">
+                                ${isTransfer ? '⇄' : (isInc ? '+' : '-')}${formatCurrency(Math.abs(Number(tx.amount) || 0))}
                             </td>
                             <td class="px-2.5 py-2.5 text-center">
                                 <button onclick="openReceiptModal(${tx.id})" class="p-1 rounded-lg border transition-colors ${hasReceipt ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100' : 'bg-white border-sand-200 text-sand-700 hover:bg-sand-100'}" title="${hasReceipt ? 'View Receipt' : 'Upload Receipt'}">
                                     <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>
                                 </button>
                             </td>
-                            <td class="px-2.5 py-2.5 text-center">
+                            <td class="px-2.5 py-2.5 text-center whitespace-nowrap">
+                                <button onclick="openEditTxModal(${tx.id})" class="text-[11px] font-semibold text-farm-700 hover:text-farm-900 mr-2">Edit</button>
                                 <button onclick="deleteTransaction(${tx.id})" class="text-[11px] font-medium text-rose-600 hover:text-rose-800">Delete</button>
                             </td>
                         </tr>`;
@@ -1962,99 +2070,163 @@
                 }
             }
 
+            updateHealthCheckBadge();
+            updateUndoButtonUI();
             renderCharts(filtered);
             saveAppState();
         };
 
-        // --- Ledger Actions ---
-        const populateBatchControls = () => {
-            const catEl = document.getElementById('batchCategorySelect');
-            const outletEl = document.getElementById('batchOutletSelect');
-            const typeEl = document.getElementById('batchTypeSelect');
-            if (catEl) {
-                const selectedType = typeEl ? typeEl.value : '';
-                const currentCat = catEl.value;
-                const cats = selectedType
-                    ? getCategoriesForType(selectedType)
-                    : Array.from(new Set([...INCOME_CATEGORIES, ...EXPENSE_CATEGORIES, ...COGS_CATEGORIES, ...TRANSFER_CATEGORIES]));
-                catEl.innerHTML = `<option value="">Category (no change)</option>` + cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
-                if (currentCat && cats.includes(currentCat)) catEl.value = currentCat;
-            }
-            if (outletEl) {
-                const currentOutlet = outletEl.value;
-                const tags = getAllOutletTags();
-                outletEl.innerHTML = `<option value="">Outlet (no change)</option><option value="__CLEAR__">Clear Outlet Tag</option>` + tags.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
-                if (currentOutlet) outletEl.value = currentOutlet;
-            }
+        // --- Edit Transaction Modal (Safer Editing) ---
+        window.populateEditCategorySelect = (type, selectedCat = '') => {
+            const el = document.getElementById('editTxCategory');
+            if (!el) return;
+            const list = [...getCategoriesForType(type)];
+            if (selectedCat && !list.includes(selectedCat)) list.unshift(selectedCat);
+            el.innerHTML = list.map(c => `<option value="${escapeHtml(c)}" ${c === selectedCat ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('');
         };
 
-        const updateDeleteSelectedUI = (filteredList = null) => {
-            const btn = document.getElementById('deleteSelectedBtn');
-            const countEl = document.getElementById('deleteSelectedCount');
-            const batchBar = document.getElementById('batchEditBar');
-            const batchCountEl = document.getElementById('batchSelectedCount');
-            const selectAllCb = document.getElementById('selectAllLedgerCb');
-            const count = selectedLedgerIds.size;
-            if (btn && countEl) {
-                countEl.textContent = count;
-                if (count > 0) btn.classList.remove('hidden');
-                else btn.classList.add('hidden');
-            }
-            if (batchBar && batchCountEl) {
-                batchCountEl.textContent = count;
-                if (count > 0) {
-                    batchBar.classList.remove('hidden');
-                    batchBar.classList.add('flex');
-                    populateBatchControls();
-                } else {
-                    batchBar.classList.add('hidden');
-                    batchBar.classList.remove('flex');
-                }
-            }
-            if (selectAllCb) {
-                const visible = filteredList || getFilteredTransactions();
-                selectAllCb.checked = visible.length > 0 && visible.every(t => selectedLedgerIds.has(t.id));
-            }
-        };
+        window.openEditTxModal = (id) => {
+            const tx = transactions.find(t => t.id === id);
+            if (!tx) return;
+            document.getElementById('editTxId').value = tx.id;
+            document.getElementById('editTxDate').value = normalizeDateForInput(tx.date);
+            document.getElementById('editTxType').value = tx.type || 'Expense';
+            document.getElementById('editTxDescription').value = tx.description || '';
+            document.getElementById('editTxEnterprise').value = tx.enterprise || 'Unspecified';
+            document.getElementById('editTxAmount').value = Math.abs(Number(tx.amount) || 0).toFixed(2);
+            document.getElementById('editTxVerified').checked = Boolean(tx.verified);
+            populateEditCategorySelect(tx.type || 'Expense', tx.category || '');
 
-        window.toggleLedgerSelection = (id, checked, ev) => {
-            const visible = getFilteredTransactions();
-            if (ev && ev.shiftKey && lastCheckedLedgerId !== null) {
-                const startIdx = visible.findIndex(t => t.id === lastCheckedLedgerId);
-                const endIdx = visible.findIndex(t => t.id === id);
-                if (startIdx !== -1 && endIdx !== -1) {
-                    const [lo, hi] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
-                    for (let i = lo; i <= hi; i++) {
-                        if (checked) selectedLedgerIds.add(visible[i].id);
-                        else selectedLedgerIds.delete(visible[i].id);
-                    }
-                    lastCheckedLedgerId = id;
-                    updateDashboard();
-                    return;
-                }
-            }
-            if (checked) selectedLedgerIds.add(id);
-            else selectedLedgerIds.delete(id);
-            lastCheckedLedgerId = id;
-            updateDashboard();
-        };
+            const outletEl = document.getElementById('editTxOutletTag');
+            const tags = getAllOutletTags();
+            if (tx.outletTag && !tags.includes(tx.outletTag)) tags.unshift(tx.outletTag);
+            outletEl.innerHTML = `<option value="">None</option>` + tags.map(t => `<option value="${escapeHtml(t)}" ${tx.outletTag === t ? 'selected' : ''}>${escapeHtml(t)}</option>`).join('');
 
-        const openDeleteConfirmModal = (ids) => {
-            if (!ids || ids.length === 0) return;
-            pendingDeleteIds = [...ids];
-            const msgEl = document.getElementById('deleteConfirmMessage');
-            const count = pendingDeleteIds.length;
-            msgEl.innerHTML = count === 1
-                ? 'You are about to delete <strong>1 transaction</strong> from the ledger. This action cannot be undone.'
-                : `You are about to delete <strong>${count} transactions</strong> from the ledger. This action cannot be undone.`;
-            const modal = document.getElementById('deleteConfirmModal');
+            const modal = document.getElementById('editTxModal');
             modal.classList.remove('hidden');
             modal.classList.add('flex');
         };
 
-        const closeDeleteConfirmModal = () => {
-            pendingDeleteIds = [];
-            const modal = document.getElementById('deleteConfirmModal');
+        window.closeEditTxModal = () => {
+            const modal = document.getElementById('editTxModal');
+            if (!modal) return;
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        };
+
+        // --- Ledger Health Check ---
+        const runLedgerHealthCheck = () => {
+            const missingDates = [];
+            const badAmounts = [];
+            const mismatchedCategories = [];
+            const duplicatePairs = [];
+            const seenKeys = new Map();
+
+            transactions.forEach(tx => {
+                const normDate = normalizeDateForInput(tx.date);
+                if (!normDate) missingDates.push(tx);
+
+                const amt = Number(tx.amount);
+                if (!Number.isFinite(amt) || amt <= 0) badAmounts.push(tx);
+
+                const validCats = getCategoriesForType(tx.type);
+                if (!tx.category || !validCats.includes(tx.category)) {
+                    mismatchedCategories.push(tx);
+                }
+
+                if (normDate && Number.isFinite(amt) && amt > 0) {
+                    const descKey = (tx.description || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 18);
+                    const key = `${normDate}|${Math.abs(amt).toFixed(2)}|${descKey}`;
+                    if (seenKeys.has(key)) {
+                        duplicatePairs.push({ original: seenKeys.get(key), duplicate: tx });
+                    } else {
+                        seenKeys.set(key, tx);
+                    }
+                }
+            });
+
+            return {
+                missingDates,
+                badAmounts,
+                mismatchedCategories,
+                duplicatePairs,
+                totalIssues: missingDates.length + badAmounts.length + mismatchedCategories.length + duplicatePairs.length
+            };
+        };
+
+        const updateHealthCheckBadge = () => {
+            const badge = document.getElementById('healthCheckBadge');
+            if (!badge) return;
+            const res = runLedgerHealthCheck();
+            if (res.totalIssues > 0) {
+                badge.textContent = res.totalIssues;
+                badge.classList.remove('hidden');
+            } else {
+                badge.classList.add('hidden');
+            }
+        };
+
+        window.openHealthCheckModal = () => {
+            const res = runLedgerHealthCheck();
+            const content = document.getElementById('healthCheckContent');
+            if (!content) return;
+
+            if (res.totalIssues === 0) {
+                content.innerHTML = `<div class="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-emerald-900 font-semibold text-center">
+                    All clear! No missing dates, $0 amounts, duplicates, or category mismatches found across ${transactions.length} transactions.
+                </div>`;
+            } else {
+                const sections = [];
+                if (res.duplicatePairs.length > 0) {
+                    sections.push(`<div class="rounded-xl border border-amber-200 bg-amber-50/60 p-3 space-y-2">
+                        <p class="font-bold text-amber-900">Possible Duplicates (${res.duplicatePairs.length})</p>
+                        ${res.duplicatePairs.map(p => `<div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-amber-200 rounded-lg px-3 py-2">
+                            <span>${escapeHtml(normalizeDateForInput(p.duplicate.date))} &middot; <strong>${escapeHtml(p.duplicate.description)}</strong> (${formatCurrency(p.duplicate.amount)})</span>
+                            <div class="flex items-center gap-2">
+                                <button type="button" onclick="closeHealthCheckModal(); openEditTxModal(${p.duplicate.id})" class="text-farm-700 font-semibold hover:underline">Edit</button>
+                                <button type="button" onclick="saveUndoSnapshot('Delete duplicate'); transactions = transactions.filter(t => t.id !== ${p.duplicate.id}); updateDashboard(); openHealthCheckModal(); showToast('Duplicate removed.');" class="text-rose-600 font-semibold hover:underline">Delete</button>
+                            </div>
+                        </div>`).join('')}
+                    </div>`);
+                }
+                if (res.missingDates.length > 0) {
+                    sections.push(`<div class="rounded-xl border border-rose-200 bg-rose-50/60 p-3 space-y-2">
+                        <p class="font-bold text-rose-900">Missing or Invalid Dates (${res.missingDates.length})</p>
+                        ${res.missingDates.map(tx => `<div class="flex items-center justify-between gap-2 bg-white border border-rose-200 rounded-lg px-3 py-2">
+                            <span><strong>${escapeHtml(tx.description)}</strong> (${formatCurrency(tx.amount)})</span>
+                            <button type="button" onclick="closeHealthCheckModal(); openEditTxModal(${tx.id})" class="text-farm-700 font-semibold hover:underline">Fix Date</button>
+                        </div>`).join('')}
+                    </div>`);
+                }
+                if (res.badAmounts.length > 0) {
+                    sections.push(`<div class="rounded-xl border border-rose-200 bg-rose-50/60 p-3 space-y-2">
+                        <p class="font-bold text-rose-900">Zero or Invalid Amounts (${res.badAmounts.length})</p>
+                        ${res.badAmounts.map(tx => `<div class="flex items-center justify-between gap-2 bg-white border border-rose-200 rounded-lg px-3 py-2">
+                            <span>${escapeHtml(tx.date || 'No date')} &middot; <strong>${escapeHtml(tx.description)}</strong></span>
+                            <button type="button" onclick="closeHealthCheckModal(); openEditTxModal(${tx.id})" class="text-farm-700 font-semibold hover:underline">Fix Amount</button>
+                        </div>`).join('')}
+                    </div>`);
+                }
+                if (res.mismatchedCategories.length > 0) {
+                    sections.push(`<div class="rounded-xl border border-sand-300 bg-sand-50 p-3 space-y-2">
+                        <p class="font-bold text-farm-900">Missing / Mismatched Categories (${res.mismatchedCategories.length})</p>
+                        ${res.mismatchedCategories.map(tx => `<div class="flex items-center justify-between gap-2 bg-white border border-sand-200 rounded-lg px-3 py-2">
+                            <span>${escapeHtml(tx.date || 'No date')} &middot; <strong>${escapeHtml(tx.description)}</strong> (${escapeHtml(tx.type)}: ${escapeHtml(tx.category || 'None')})</span>
+                            <button type="button" onclick="closeHealthCheckModal(); openEditTxModal(${tx.id})" class="text-farm-700 font-semibold hover:underline">Fix</button>
+                        </div>`).join('')}
+                    </div>`);
+                }
+                content.innerHTML = sections.join('');
+            }
+
+            const modal = document.getElementById('healthCheckModal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        };
+
+        window.closeHealthCheckModal = () => {
+            const modal = document.getElementById('healthCheckModal');
+            if (!modal) return;
             modal.classList.add('hidden');
             modal.classList.remove('flex');
         };
@@ -2099,6 +2271,104 @@
             }
             updateDashboard();
             showToast('Transaction updated.');
+        };
+
+        const openDeleteConfirmModal = (ids = []) => {
+            pendingDeleteIds = Array.isArray(ids) ? ids.filter(Boolean) : [];
+            if (pendingDeleteIds.length === 0) return;
+            const modal = document.getElementById('deleteConfirmModal');
+            const msg = document.getElementById('deleteConfirmMessage');
+            if (msg) {
+                msg.textContent = pendingDeleteIds.length === 1
+                    ? 'Are you sure you want to delete this transaction? (You can restore it with Undo.)'
+                    : `Are you sure you want to delete ${pendingDeleteIds.length} selected transactions? (You can restore them with Undo.)`;
+            }
+            if (modal) {
+                modal.classList.remove('hidden');
+                modal.classList.add('flex');
+            }
+        };
+
+        const closeDeleteConfirmModal = () => {
+            pendingDeleteIds = [];
+            const modal = document.getElementById('deleteConfirmModal');
+            if (modal) {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }
+        };
+
+        const populateBatchControls = () => {
+            const typeSel = document.getElementById('batchTypeSelect');
+            const catSel = document.getElementById('batchCategorySelect');
+            const outletSel = document.getElementById('batchOutletSelect');
+            if (catSel) {
+                const chosenType = typeSel ? typeSel.value : '';
+                const cats = chosenType
+                    ? getCategoriesForType(chosenType)
+                    : Array.from(new Set([...INCOME_CATEGORIES, ...EXPENSE_CATEGORIES, ...COGS_CATEGORIES, ...TRANSFER_CATEGORIES]));
+                const curCat = catSel.value;
+                catSel.innerHTML = `<option value="">Category (no change)</option>` + cats.map(c => `<option value="${escapeHtml(c)}" ${c === curCat ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('');
+            }
+            if (outletSel) {
+                const tags = getAllOutletTags();
+                const curOutlet = outletSel.value;
+                outletSel.innerHTML = `<option value="">Outlet (no change)</option><option value="__CLEAR__" ${curOutlet === '__CLEAR__' ? 'selected' : ''}>(Clear outlet tag)</option>` + tags.map(t => `<option value="${escapeHtml(t)}" ${t === curOutlet ? 'selected' : ''}>${escapeHtml(t)}</option>`).join('');
+            }
+        };
+
+        const updateDeleteSelectedUI = (visibleRows = []) => {
+            const count = selectedLedgerIds.size;
+            const delBtn = document.getElementById('deleteSelectedBtn');
+            const delCount = document.getElementById('deleteSelectedCount');
+            const batchBar = document.getElementById('batchEditBar');
+            const batchCount = document.getElementById('batchSelectedCount');
+            const selectAllCb = document.getElementById('selectAllLedgerCb');
+
+            if (delBtn && delCount) {
+                delCount.textContent = count;
+                delBtn.classList.toggle('hidden', count === 0);
+            }
+            if (batchBar && batchCount) {
+                batchCount.textContent = count;
+                if (count > 0) {
+                    batchBar.classList.remove('hidden');
+                    batchBar.classList.add('flex');
+                    populateBatchControls();
+                } else {
+                    batchBar.classList.add('hidden');
+                    batchBar.classList.remove('flex');
+                }
+            }
+            if (selectAllCb) {
+                const allSelected = visibleRows.length > 0 && visibleRows.every(r => selectedLedgerIds.has(r.id));
+                selectAllCb.checked = allSelected;
+            }
+        };
+
+        window.toggleLedgerSelection = (id, checked, event) => {
+            const filtered = getFilteredTransactions();
+            let viewRows = filtered;
+            if (activeLedgerView === 'income') viewRows = filtered.filter(t => (t.type || '').trim() === 'Income');
+            else if (activeLedgerView === 'expense') viewRows = filtered.filter(t => { const tp = (t.type || '').trim(); return tp === 'Expense' || tp === 'Cost of Goods Sold'; });
+            else if (activeLedgerView === 'transfer') viewRows = filtered.filter(t => (t.type || '').trim() === 'Transfer');
+
+            if (event && event.shiftKey && lastCheckedLedgerId !== null && lastCheckedLedgerId !== id) {
+                const idxA = viewRows.findIndex(r => r.id === lastCheckedLedgerId);
+                const idxB = viewRows.findIndex(r => r.id === id);
+                if (idxA !== -1 && idxB !== -1) {
+                    const [start, end] = idxA < idxB ? [idxA, idxB] : [idxB, idxA];
+                    for (let i = start; i <= end; i++) {
+                        if (checked) selectedLedgerIds.add(viewRows[i].id);
+                        else selectedLedgerIds.delete(viewRows[i].id);
+                    }
+                }
+            } else {
+                if (checked) selectedLedgerIds.add(id);
+                else selectedLedgerIds.delete(id);
+            }
+            lastCheckedLedgerId = id;
+            updateDashboard();
         };
 
         window.deleteTransaction = (id) => {
@@ -2276,6 +2546,7 @@
                     const guess = categorizeByKeyword(entry.description, entry.amount);
                     return {
                         pendingId: nextPendingId++,
+                        sourceFile: fileName,
                         date: entry.date,
                         description: entry.description,
                         splitLabel: entry.splitLabel || '',
@@ -2479,113 +2750,165 @@ Allowed Cost of Goods Sold categories: ${JSON.stringify(COGS_CATEGORIES)}.`;
 
             try {
                 const apiKey = (localStorage.getItem(GEMINI_API_KEY_STORAGE) || "").trim();
+                if (!apiKey) {
+                    answerBox.textContent = 'Please add your Gemini API key in Google Drive Sync & AI Settings first.';
+                    return;
+                }
                 const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
 
-                const ledgerSummary = transactions.map(t => ({
+                const compactLedger = transactions.map(t => ({
                     date: t.date,
                     description: t.description,
+                    type: t.type,
                     enterprise: t.enterprise,
                     category: t.category,
                     outletTag: t.outletTag || '',
-                    type: t.type,
-                    amount: t.amount
+                    amount: Number(t.amount) || 0
                 }));
-
-                const systemPrompt = `You are a helpful, accurate farm bookkeeping assistant for Blue Blaze Register.
-Answer the user's question based ONLY on the provided JSON array of transactions.
-Show your math clearly when summing totals, mention the number of matching transactions, and format dollar amounts cleanly (e.g., $1,234.56). Keep the answer concise and easy to read.`;
 
                 const payload = {
                     contents: [{
                         parts: [{
-                            text: `Question: ${question}\n\nTransactions JSON:\n${JSON.stringify(ledgerSummary)}`
+                            text: `Question: ${question}\n\nLedger JSON:\n${JSON.stringify(compactLedger)}`
                         }]
                     }],
                     systemInstruction: {
-                        parts: [{ text: systemPrompt }]
+                        parts: [{
+                            text: 'You are a helpful farm bookkeeping assistant for Blue Blaze Register. Answer the user\'s question accurately using ONLY the provided ledger JSON. Show clear totals, counts, and brief breakdowns when helpful.'
+                        }]
                     }
                 };
 
-                let response = null;
-                let delay = 1000;
-                for (let attempt = 0; attempt < 3; attempt++) {
-                    response = await fetch(apiUrl, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(payload)
-                    });
-                    if (response.ok) break;
-                    if (attempt < 2) {
-                        await new Promise(r => setTimeout(r, delay));
-                        delay *= 2;
-                    }
-                }
-
-                if (!response || !response.ok) {
-                    throw new Error(`API returned status ${response ? response.status : 'unknown'}`);
-                }
-
+                const response = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                if (!response.ok) throw new Error(`API returned status ${response.status}`);
                 const result = await response.json();
-                const text = result?.candidates?.[0]?.content?.parts?.[0]?.text;
-                if (!text) throw new Error('Empty AI response');
-
+                const text = result?.candidates?.[0]?.content?.parts?.[0]?.text || 'No answer returned.';
                 answerBox.textContent = text;
             } catch (err) {
-                answerBox.textContent = 'Could not get an answer from AI. Please make sure your Gemini API Key is entered inside the "Connect Drive" / "Drive Synced" popup.';
+                console.error('Ask AI error:', err);
+                answerBox.textContent = 'Could not reach Gemini AI right now. Please check your API key and try again.';
             } finally {
                 btn.disabled = false;
                 btn.textContent = originalLabel;
             }
         };
 
-        // --- Review Table Rendering ---
+        // --- Review Table Rendering (Grouped by Source File + Unmatched Drive Receipts) ---
         const renderReviewSection = () => {
             const sec = document.getElementById('reviewSection');
-            const tbody = document.getElementById('reviewTableBody');
-            if (pendingTransactions.length === 0) {
+            const container = document.getElementById('reviewGroupsContainer');
+            if (!sec || !container) return;
+
+            if (pendingTransactions.length === 0 && pendingReceipts.length === 0) {
                 sec.classList.add('hidden');
-                tbody.innerHTML = '';
+                container.innerHTML = '';
                 return;
             }
             populateOutletControls();
             sec.classList.remove('hidden');
-            tbody.innerHTML = pendingTransactions.map(item => {
-                const cats = getCategoriesForType(item.type);
-                const catOptions = cats.map(c => `<option value="${escapeHtml(c)}" ${item.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('');
-                const entOptions = ['Cut Flowers', 'Pork', 'Unspecified'].map(e => `<option value="${e}" ${item.enterprise === e ? 'selected' : ''}>${e}</option>`).join('');
-                const typeOptions = ['Income', 'Expense', 'Cost of Goods Sold', 'Transfer'].map(t => `<option value="${t}" ${item.type === t ? 'selected' : ''}>${t}</option>`).join('');
-                const isInc = item.type === 'Income';
-                return `
-                <tr class="hover:bg-sand-50">
-                    <td class="px-3 py-2.5 text-center">
-                        <input type="checkbox" ${item.selected ? 'checked' : ''} onchange="updatePendingField(${item.pendingId}, 'selected', this.checked)" class="w-4 h-4 accent-farm-600 cursor-pointer">
-                    </td>
-                    <td class="px-3 py-2.5 whitespace-nowrap">
-                        <input type="text" value="${escapeHtml(item.date)}" onchange="updatePendingField(${item.pendingId}, 'date', this.value.trim())" class="w-24 rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs text-sand-800">
-                    </td>
-                    <td class="px-3 py-2.5">
-                        <input type="text" value="${escapeHtml(item.description)}" onchange="updatePendingField(${item.pendingId}, 'description', this.value.trim())" class="w-full min-w-[200px] rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs font-medium text-farm-900">
-                    </td>
-                    <td class="px-3 py-2.5 whitespace-nowrap">
-                        <select onchange="updatePendingField(${item.pendingId}, 'type', this.value)" class="rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs font-semibold ${isInc ? 'text-emerald-800' : (item.type === 'Transfer' ? 'text-slate-700' : 'text-rose-700')}">${typeOptions}</select>
-                    </td>
-                    <td class="px-3 py-2.5 whitespace-nowrap">
-                        <select onchange="updatePendingField(${item.pendingId}, 'enterprise', this.value)" class="rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs font-medium">${entOptions}</select>
-                    </td>
-                    <td class="px-3 py-2.5 whitespace-nowrap">
-                        <select onchange="updatePendingField(${item.pendingId}, 'category', this.value)" class="rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs font-medium">${catOptions}</select>
-                    </td>
-                    <td class="px-3 py-2.5 whitespace-nowrap">
-                        <input type="text" list="outletTagOptions" value="${escapeHtml(item.outletTag || '')}" placeholder="e.g. Farm Stand" onchange="updatePendingField(${item.pendingId}, 'outletTag', this.value.trim())" class="w-36 rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs font-medium">
-                    </td>
-                    <td class="px-3 py-2.5 text-right whitespace-nowrap">
-                        <input type="number" step="0.01" min="0" value="${Number(item.amount || 0).toFixed(2)}" onchange="updatePendingField(${item.pendingId}, 'amount', Math.abs(parseFloat(this.value) || 0))" class="w-24 text-right rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs font-semibold ${isInc ? 'text-farm-700' : 'text-rose-700'}">
-                    </td>
-                    <td class="px-3 py-2.5 text-center">
-                        <button onclick="removePendingRow(${item.pendingId})" class="text-rose-600 hover:text-rose-800 font-bold">&times;</button>
-                    </td>
-                </tr>`;
-            }).join('');
+
+            const groupsHtml = [];
+
+            // Group staged transactions by sourceFile
+            const byFile = new Map();
+            pendingTransactions.forEach(item => {
+                const key = item.sourceFile || 'Uploaded Statement';
+                if (!byFile.has(key)) byFile.set(key, []);
+                byFile.get(key).push(item);
+            });
+
+            byFile.forEach((rows, fileName) => {
+                const rowsHtml = rows.map(item => {
+                    const cats = getCategoriesForType(item.type);
+                    const catOptions = cats.map(c => `<option value="${escapeHtml(c)}" ${item.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('');
+                    const entOptions = ['Cut Flowers', 'Pork', 'Unspecified'].map(e => `<option value="${e}" ${item.enterprise === e ? 'selected' : ''}>${e}</option>`).join('');
+                    const typeOptions = ['Income', 'Expense', 'Cost of Goods Sold', 'Transfer'].map(t => `<option value="${t}" ${item.type === t ? 'selected' : ''}>${t}</option>`).join('');
+                    const isInc = item.type === 'Income';
+                    return `
+                    <tr class="hover:bg-sand-50">
+                        <td class="px-3 py-2.5 text-center">
+                            <input type="checkbox" ${item.selected ? 'checked' : ''} onchange="updatePendingField(${item.pendingId}, 'selected', this.checked)" class="w-4 h-4 accent-farm-600 cursor-pointer">
+                        </td>
+                        <td class="px-3 py-2.5 whitespace-nowrap">
+                            <input type="text" value="${escapeHtml(item.date)}" onchange="updatePendingField(${item.pendingId}, 'date', this.value.trim())" class="w-24 rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs text-sand-800">
+                        </td>
+                        <td class="px-3 py-2.5">
+                            <input type="text" value="${escapeHtml(item.description)}" onchange="updatePendingField(${item.pendingId}, 'description', this.value.trim())" class="w-full min-w-[200px] rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs font-medium text-farm-900">
+                        </td>
+                        <td class="px-3 py-2.5 whitespace-nowrap">
+                            <select onchange="updatePendingField(${item.pendingId}, 'type', this.value)" class="rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs font-semibold ${isInc ? 'text-emerald-800' : (item.type === 'Transfer' ? 'text-slate-700' : 'text-rose-700')}">${typeOptions}</select>
+                        </td>
+                        <td class="px-3 py-2.5 whitespace-nowrap">
+                            <select onchange="updatePendingField(${item.pendingId}, 'enterprise', this.value)" class="rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs font-medium">${entOptions}</select>
+                        </td>
+                        <td class="px-3 py-2.5 whitespace-nowrap">
+                            <select onchange="updatePendingField(${item.pendingId}, 'category', this.value)" class="rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs font-medium">${catOptions}</select>
+                        </td>
+                        <td class="px-3 py-2.5 whitespace-nowrap">
+                            <input type="text" list="outletTagOptions" value="${escapeHtml(item.outletTag || '')}" placeholder="e.g. Farm Stand" onchange="updatePendingField(${item.pendingId}, 'outletTag', this.value.trim())" class="w-36 rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs font-medium">
+                        </td>
+                        <td class="px-3 py-2.5 text-right whitespace-nowrap">
+                            <input type="number" step="0.01" min="0" value="${Number(item.amount || 0).toFixed(2)}" onchange="updatePendingField(${item.pendingId}, 'amount', Math.abs(parseFloat(this.value) || 0))" class="w-24 text-right rounded-lg border border-sand-300 bg-white px-2 py-1 text-xs font-semibold ${isInc ? 'text-farm-700' : 'text-rose-700'}">
+                        </td>
+                        <td class="px-3 py-2.5 text-center">
+                            <button onclick="removePendingRow(${item.pendingId})" class="text-rose-600 hover:text-rose-800 font-bold">&times;</button>
+                        </td>
+                    </tr>`;
+                }).join('');
+
+                groupsHtml.push(`
+                <div class="border border-sand-200 rounded-xl overflow-hidden bg-white">
+                    <div class="bg-farm-50 border-b border-sand-200 px-3.5 py-2 flex items-center justify-between gap-2">
+                        <span class="text-xs font-bold text-farm-900 truncate">${escapeHtml(fileName)}</span>
+                        <span class="text-[11px] font-semibold text-farm-700 whitespace-nowrap">${rows.length} row${rows.length === 1 ? '' : 's'}</span>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-xs">
+                            <thead class="bg-sand-100 text-sand-700 uppercase text-[10px] tracking-wider">
+                                <tr>
+                                    <th class="px-3 py-2 text-center w-10">Add</th>
+                                    <th class="px-3 py-2 text-left">Date</th>
+                                    <th class="px-3 py-2 text-left">Description</th>
+                                    <th class="px-3 py-2 text-left">Type</th>
+                                    <th class="px-3 py-2 text-left">Enterprise</th>
+                                    <th class="px-3 py-2 text-left">Category</th>
+                                    <th class="px-3 py-2 text-left">Outlet Tag</th>
+                                    <th class="px-3 py-2 text-right">Amount</th>
+                                    <th class="px-3 py-2 text-center w-10">Del</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-sand-100">${rowsHtml}</tbody>
+                        </table>
+                    </div>
+                </div>`);
+            });
+
+            // Show unmatched receipts found in Drive in their own section
+            if (pendingReceipts.length > 0) {
+                const receiptsListHtml = pendingReceipts.map((r, idx) => `
+                <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
+                    <span class="font-semibold text-farm-900 truncate">${escapeHtml(r.name)}</span>
+                    <div class="flex items-center gap-2">
+                        ${r.driveUrl ? `<a href="${escapeHtml(r.driveUrl)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg bg-white border border-sand-300 hover:bg-sand-100 text-farm-900 text-[11px] font-semibold">Open in Drive ↗</a>` : ''}
+                        <button type="button" onclick="pendingReceipts.splice(${idx}, 1); renderReviewSection();" class="text-rose-600 hover:text-rose-800 font-bold text-xs">Dismiss</button>
+                    </div>
+                </div>`).join('');
+
+                groupsHtml.push(`
+                <div class="border border-amber-200 rounded-xl overflow-hidden bg-amber-50/40">
+                    <div class="bg-amber-100/70 border-b border-amber-200 px-3.5 py-2 flex items-center justify-between gap-2">
+                        <span class="text-xs font-bold text-amber-900">Unmatched Drive Receipts (no matching transaction yet)</span>
+                        <span class="text-[11px] font-semibold text-amber-800 whitespace-nowrap">${pendingReceipts.length} file${pendingReceipts.length === 1 ? '' : 's'}</span>
+                    </div>
+                    <div class="divide-y divide-amber-100">${receiptsListHtml}</div>
+                </div>`);
+            }
+
+            container.innerHTML = groupsHtml.join('');
         };
 
         window.updatePendingField = (id, field, value) => {
@@ -3059,6 +3382,7 @@ If it is a "receipt", return documentType "receipt", fill in vendor (clean busin
                                 const guess = categorizeByKeyword(desc, amt);
                                 return {
                                     pendingId: nextPendingId++,
+                                    sourceFile: renamedName,
                                     date: normalizeDate(entry.date || firstDate),
                                     description: desc,
                                     splitLabel: '',
@@ -3236,6 +3560,7 @@ If it is a "receipt", return documentType "receipt", fill in vendor (clean busin
                 return;
             }
 
+            saveUndoSnapshot(`Batch update (${selectedLedgerIds.size})`);
             let updated = 0;
             transactions.forEach(tx => {
                 if (!selectedLedgerIds.has(tx.id)) return;
@@ -3271,15 +3596,35 @@ If it is a "receipt", return documentType "receipt", fill in vendor (clean busin
         addListener('confirmDeleteBtn', 'click', () => {
             const count = pendingDeleteIds.length;
             if (count > 0) {
+                saveUndoSnapshot(`Delete ${count} transaction${count === 1 ? '' : 's'}`);
                 const toDelete = new Set(pendingDeleteIds);
                 transactions = transactions.filter(t => !toDelete.has(t.id));
                 pendingDeleteIds.forEach(id => selectedLedgerIds.delete(id));
                 closeDeleteConfirmModal();
                 updateDashboard();
-                showToast(`Deleted ${count} transaction${count === 1 ? '' : 's'}.`);
+                showToast(`Deleted ${count} transaction${count === 1 ? '' : 's'}. (Click Undo to restore)`);
             } else {
                 closeDeleteConfirmModal();
             }
+        });
+
+        addListener('editTxForm', 'submit', (e) => {
+            e.preventDefault();
+            const id = Number(document.getElementById('editTxId').value);
+            const tx = transactions.find(t => t.id === id);
+            if (!tx) return closeEditTxModal();
+            saveUndoSnapshot(`Edit "${tx.description}"`);
+            tx.date = document.getElementById('editTxDate').value;
+            tx.type = document.getElementById('editTxType').value;
+            tx.description = document.getElementById('editTxDescription').value.trim();
+            tx.enterprise = document.getElementById('editTxEnterprise').value;
+            tx.category = document.getElementById('editTxCategory').value;
+            tx.outletTag = document.getElementById('editTxOutletTag').value;
+            tx.amount = Math.abs(parseFloat(document.getElementById('editTxAmount').value) || 0);
+            tx.verified = document.getElementById('editTxVerified').checked;
+            closeEditTxModal();
+            updateDashboard();
+            showToast('Transaction updated.');
         });
 
         addListener('exportCsvBtn', 'click', exportToCSV);
@@ -3419,6 +3764,7 @@ If it is a "receipt", return documentType "receipt", fill in vendor (clean busin
         if (discardReviewBtn) {
             discardReviewBtn.addEventListener('click', () => {
                 pendingTransactions = [];
+                pendingReceipts = [];
                 renderReviewSection();
                 showToast('Discarded staged transactions.');
             });
@@ -3428,6 +3774,7 @@ If it is a "receipt", return documentType "receipt", fill in vendor (clean busin
             commitReviewBtn.addEventListener('click', () => {
                 const chosen = pendingTransactions.filter(p => p.selected);
                 if (chosen.length === 0) return showToast('Select at least one row to add.');
+                saveUndoSnapshot(`Import ${chosen.length} transaction${chosen.length === 1 ? '' : 's'}`);
                 chosen.forEach(p => {
                     transactions.push({
                         id: nextId++,
