@@ -2103,10 +2103,18 @@
                 }
             }
 
-            updateHealthCheckBadge();
-            updateUndoButtonUI();
             renderCharts(filtered);
+            updateHealthCheckBadge();
             saveAppState();
+        };
+
+        // --- Add & Edit Transaction Category Selectors ---
+        const populateCategorySelect = (type, selectedCat = '') => {
+            const el = document.getElementById('txCategory');
+            if (!el) return;
+            const list = [...getCategoriesForType(type)];
+            if (selectedCat && !list.includes(selectedCat)) list.unshift(selectedCat);
+            el.innerHTML = list.map(c => `<option value="${escapeHtml(c)}" ${c === selectedCat ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('');
         };
 
         // --- Edit Transaction Modal (Safer Editing) ---
@@ -3175,19 +3183,23 @@ Allowed Cost of Goods Sold categories: ${JSON.stringify(COGS_CATEGORIES)}.`;
             if (!base64Data) throw new Error('Missing PDF data');
 
             const systemPrompt = `You are a farm bookkeeping document classifier and extractor for Blue Blaze Register.
-Inspect the attached PDF and determine if it is a "statement" (bank/credit card/Venmo/POS statement with multiple transactions or an account summary period) OR a "receipt" (single store/vendor purchase receipt or invoice).
+Inspect the attached PDF and determine if it is a "statement" (bank/credit card/Venmo/POS statement with multiple transactions or an account summary period) OR a "receipt" (one or more store/vendor purchase receipts or invoices scanned into a single PDF).
 If it is a "statement", extract ALL transactions into the transactions array with:
 - date: YYYY-MM-DD
 - description: concise vendor/description
 - amount: signed number — MUST be POSITIVE for deposits, credits, sales, refunds, and incoming money (Income), and NEGATIVE for withdrawals, debits, purchases, payments, and fees (Expenses).
 - accountHint: short account name if visible (e.g. "Checking", "Credit Card", "Venmo", "Square")
-If it is a "receipt", return documentType "receipt", set vendor (clean business name, e.g. "Tractor Supply Co"), receiptDate (YYYY-MM-DD), and total (positive number), and return an empty transactions array.
-Allowed enterprises are not needed here; just extract clean raw transactions.`;
+If it is a "receipt", return documentType "receipt", leave transactions empty, and extract EVERY separate receipt found in the PDF into the receipts array (even if there are multiple pages with different receipts, like 4 separate Clover/butcher receipts). For each receipt provide:
+- vendor: clean business name (e.g. "Blood Farm")
+- receiptDate: YYYY-MM-DD
+- description: concise summary including item/customer/weight if shown (e.g. "Blood Farm - Smoked Meat (Marqueritti, 18 lb)")
+- total: positive number (the final total paid)
+Also set top-level vendor, receiptDate, and total from the first receipt (or combined total if multiple).`;
 
             const payload = {
                 contents: [{
                     parts: [
-                        { text: `Analyze this PDF (filename: ${file.name}). Classify as "statement" or "receipt" and extract transactions if it is a statement, or vendor/receiptDate/total if it is a receipt.` },
+                        { text: `Analyze this PDF (filename: ${file.name}). Classify as "statement" or "receipt". If statement, extract all transactions. If receipt, extract EVERY separate receipt page/item into the receipts array.` },
                         { inlineData: { mimeType: 'application/pdf', data: base64Data } }
                     ]
                 }],
@@ -3204,6 +3216,19 @@ Allowed enterprises are not needed here; just extract clean raw transactions.`;
                             vendor: { type: "STRING" },
                             receiptDate: { type: "STRING" },
                             total: { type: "NUMBER" },
+                            receipts: {
+                                type: "ARRAY",
+                                items: {
+                                    type: "OBJECT",
+                                    properties: {
+                                        vendor: { type: "STRING" },
+                                        receiptDate: { type: "STRING" },
+                                        description: { type: "STRING" },
+                                        total: { type: "NUMBER" }
+                                    },
+                                    required: ["vendor", "receiptDate", "description", "total"]
+                                }
+                            },
                             transactions: {
                                 type: "ARRAY",
                                 items: {
@@ -3462,15 +3487,165 @@ If it is a "receipt", return documentType "receipt", fill in vendor (clean busin
                 reader.readAsDataURL(file);
                 return;
             }
+
+            if (isPdf) {
+                const reader = new FileReader();
+                reader.onload = async (e) => {
+                    const dataUrl = e.target.result;
+                    const wrap = document.getElementById('parseProgressWrap');
+                    const bar = document.getElementById('parseProgressBar');
+                    const pct = document.getElementById('parseProgressPct');
+                    const txt = document.getElementById('parseProgressText');
+                    wrap.classList.remove('hidden');
+                    bar.style.width = '35%'; pct.textContent = '35%'; txt.textContent = `Analyzing PDF (${file.name}) with AI...`;
+
+                    try {
+                        const analysis = await analyzePdfWithGemini(file, dataUrl);
+                        if (analysis && analysis.documentType === 'statement') {
+                            bar.style.width = '75%'; pct.textContent = '75%'; txt.textContent = 'Extracting statement transactions...';
+                            const extracted = analysis.transactions || [];
+                            const fakeCsv = extracted.map(t => `${t.date},${t.description},${t.amount}`).join('\n');
+                            const matched = detectStatementChecklistMatch(`${file.name} ${analysis.accountHint || ''}`, fakeCsv);
+                            if (matched && /^\d{4}$/.test(analysis.statementYear || '')) matched.year = analysis.statementYear;
+                            if (matched && /^(0[1-9]|1[0-2])$/.test(analysis.statementMonth || '')) matched.month = analysis.statementMonth;
+
+                            const safeAccount = matched ? matched.account.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '') : '';
+                            const renamedName = matched
+                                ? `${matched.year}-${matched.month}_${safeAccount}.pdf`
+                                : file.name;
+                            const fileToUpload = (renamedName !== file.name)
+                                ? new File([file], renamedName, { type: 'application/pdf' })
+                                : file;
+
+                            let driveInfo = null;
+                            if (driveAccessToken) {
+                                driveInfo = await uploadOriginalFileToDrive(fileToUpload, 'Statements');
+                            } else {
+                                showToast('Saved locally — connect Google Drive to upload PDF statement.');
+                            }
+
+                            if (matched) {
+                                const key = getChecklistKey(matched.year, matched.account, matched.month);
+                                checklistData[key] = 'uploaded';
+                                if (driveInfo && driveInfo.webViewLink) checklistLinks[key] = driveInfo.webViewLink;
+                                renderChecklist();
+                                saveAppState();
+                            }
+
+                            extracted.forEach(entry => {
+                                const amt = Number(entry.amount) || 0;
+                                const desc = String(entry.description || 'Bank Transaction').trim();
+                                const guess = categorizeByKeyword(desc, amt);
+                                pendingTransactions.push({
+                                    pendingId: nextPendingId++,
+                                    sourceFile: renamedName,
+                                    date: normalizeDate(entry.date),
+                                    description: desc,
+                                    splitLabel: '',
+                                    rawRow: { date: entry.date, description: desc, amount: String(amt) },
+                                    enterprise: guess.enterprise,
+                                    category: guess.category,
+                                    outletTag: guessOutletTag(desc, guess.category),
+                                    type: guess.type || (amt >= 0 ? 'Income' : 'Expense'),
+                                    amount: Math.abs(amt),
+                                    selected: true
+                                });
+                            });
+
+                            uploadedStatements.unshift({
+                                id: nextStatementId++,
+                                fileName: renamedName,
+                                uploadedAt: new Date().toLocaleTimeString(),
+                                rawText: extracted.length > 0
+                                    ? `Date,Description,Amount\n${extracted.map(t => `${normalizeDate(t.date)},"${String(t.description || '').replace(/"/g, '""')}",${Number(t.amount || 0).toFixed(2)}`).join('\n')}`
+                                    : '(PDF statement — no line items extracted)',
+                                driveId: driveInfo ? driveInfo.id : null,
+                                driveUrl: driveInfo ? driveInfo.webViewLink : null
+                            });
+                            renderStatementLibrary();
+                            renderReviewSection();
+                            bar.style.width = '100%'; pct.textContent = '100%';
+                            setTimeout(() => wrap.classList.add('hidden'), 400);
+                            showToast(`Parsed PDF statement! Staged ${extracted.length} row(s) for review.`);
+                        } else {
+                            // Receipt PDF (single or multi-receipt)
+                            const receipts = (analysis && Array.isArray(analysis.receipts) && analysis.receipts.length > 0)
+                                ? analysis.receipts
+                                : [{
+                                    vendor: analysis?.vendor || '',
+                                    receiptDate: analysis?.receiptDate || '',
+                                    description: analysis?.vendor || file.name,
+                                    total: Number(analysis?.total) || 0
+                                }];
+
+                            if (receipts.length > 1) {
+                                // Multi-receipt PDF: upload once to Receipts/ and stage each receipt as its own review row
+                                const first = receipts[0];
+                                const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(first.receiptDate || '')
+                                    ? first.receiptDate
+                                    : new Date().toISOString().slice(0, 10);
+                                const safeVendor = (first.vendor || 'Vendor').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'Vendor';
+                                const renamedName = `${dateStr}_${safeVendor}_Receipts.pdf`;
+                                const renamedFile = new File([file], renamedName, { type: 'application/pdf' });
+
+                                let driveInfo = null;
+                                if (driveAccessToken) {
+                                    driveInfo = await uploadOriginalFileToDrive(renamedFile, 'Receipts');
+                                }
+
+                                receipts.forEach(r => {
+                                    const desc = String(r.description || r.vendor || 'Receipt').trim();
+                                    const amt = Math.abs(Number(r.total) || 0);
+                                    const guess = categorizeByKeyword(desc, -amt);
+                                    pendingTransactions.push({
+                                        pendingId: nextPendingId++,
+                                        sourceFile: renamedName,
+                                        date: normalizeDate(r.receiptDate || dateStr),
+                                        description: desc,
+                                        splitLabel: '',
+                                        rawRow: { date: r.receiptDate || dateStr, description: desc, amount: String(-amt) },
+                                        enterprise: guess.enterprise,
+                                        category: guess.category,
+                                        outletTag: guessOutletTag(desc, guess.category),
+                                        type: guess.type || 'Expense',
+                                        amount: amt,
+                                        selected: true
+                                    });
+                                });
+
+                                wrap.classList.add('hidden');
+                                renderReviewSection();
+                                showToast(`Found ${receipts.length} receipts in PDF — staged individually for review!`);
+                            } else {
+                                wrap.classList.add('hidden');
+                                const r = receipts[0];
+                                await saveAsReceipt(dataUrl, {
+                                    vendor: r.vendor || '',
+                                    date: r.receiptDate || '',
+                                    total: Number(r.total) || 0
+                                });
+                            }
+                        }
+                    } catch (err) {
+                        console.error('PDF AI parse error:', err);
+                        wrap.classList.add('hidden');
+                        showToast('AI could not read PDF — check your Gemini API key in Drive Settings.');
+                    }
+                };
+                reader.readAsDataURL(file);
+                return;
+            }
+
+            // Default: CSV / TXT statement upload
             const reader = new FileReader();
-            reader.onload = async (e) => {
-                const rawText = e.target.result || '';
+            reader.onload = (ev) => {
+                const rawText = ev.target.result || '';
                 const matched = detectStatementChecklistMatch(file.name, rawText);
-                const extMatch = file.name.match(/(\.[a-zA-Z0-9]+)$/);
-                const ext = extMatch ? extMatch[1] : '.csv';
                 const safeAccount = matched ? matched.account.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '') : '';
+                const extMatch = (file.name || '').match(/(\.[a-zA-Z0-9]+)$/);
+                const ext = extMatch ? extMatch[1].toLowerCase() : '.csv';
                 const renamedName = matched
-                    ? (matched.months && matched.months.length > 1
+                    ? ((matched.months && matched.months.length > 1)
                         ? `${matched.months[0].year}-${matched.months[0].month}_to_${matched.months[matched.months.length - 1].year}-${matched.months[matched.months.length - 1].month}_${safeAccount}${ext}`
                         : `${matched.year}-${matched.month}_${safeAccount}${ext}`)
                     : file.name;
@@ -3478,190 +3653,37 @@ If it is a "receipt", return documentType "receipt", fill in vendor (clean busin
                     ? new File([file], renamedName, { type: file.type || 'text/csv' })
                     : file;
 
-                let driveInfo = null;
-                if (driveAccessToken) {
-                    driveInfo = await uploadOriginalFileToDrive(fileToUpload, 'Statements');
-                } else {
-                    showToast('Saved locally — connect Google Drive to upload original statement.');
-                }
-
-                if (matched) {
-                    (matched.months || [{ year: matched.year, month: matched.month }]).forEach(ym => {
-                        const key = getChecklistKey(ym.year, matched.account, ym.month);
-                        checklistData[key] = 'uploaded';
-                        if (driveInfo && driveInfo.webViewLink) {
-                            checklistLinks[key] = driveInfo.webViewLink;
-                        }
+                const finishStatement = async () => {
+                    let driveInfo = null;
+                    if (driveAccessToken) {
+                        driveInfo = await uploadOriginalFileToDrive(fileToUpload, 'Statements');
+                    }
+                    if (matched) {
+                        (matched.months || [{ year: matched.year, month: matched.month }]).forEach(ym => {
+                            const key = getChecklistKey(ym.year, matched.account, ym.month);
+                            checklistData[key] = 'uploaded';
+                            if (driveInfo && driveInfo.webViewLink) checklistLinks[key] = driveInfo.webViewLink;
+                        });
+                        renderChecklist();
+                        saveAppState();
+                    }
+                    uploadedStatements.unshift({
+                        id: nextStatementId++,
+                        fileName: renamedName,
+                        uploadedAt: new Date().toLocaleTimeString(),
+                        rawText,
+                        driveId: driveInfo ? driveInfo.id : null,
+                        driveUrl: driveInfo ? driveInfo.webViewLink : null
                     });
-                    renderChecklist();
-                    saveAppState();
-                }
-
-                uploadedStatements.unshift({
-                    id: nextStatementId++,
-                    fileName: renamedName,
-                    uploadedAt: new Date().toLocaleTimeString(),
-                    rawText,
-                    driveId: driveInfo ? driveInfo.id : null,
-                    driveUrl: driveInfo ? driveInfo.webViewLink : null
-                });
-                renderStatementLibrary();
-                runAiParseSimulation(rawText, renamedName);
+                    renderStatementLibrary();
+                    runAiParseSimulation(rawText, renamedName, '');
+                };
+                finishStatement();
             };
             reader.readAsText(file);
         };
 
-        // --- Modal & CSV Export ---
-        const populateCategorySelect = (type) => {
-            const el = document.getElementById('txCategory');
-            if (!el) return;
-            const list = getCategoriesForType(type);
-            el.innerHTML = list.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
-        };
-
-        const exportToCSV = () => {
-            const filtered = getFilteredTransactions();
-            if (filtered.length === 0) return showToast('No transactions to export.');
-            const headers = ['Date', 'Description', 'Enterprise', 'Category', 'Outlet Tag', 'Type', 'Amount', 'Verified', 'Source'];
-            const rows = filtered.map(tx => [
-                tx.date,
-                `"${tx.description.replace(/"/g, '""')}"`,
-                tx.enterprise,
-                tx.category,
-                `"${(tx.outletTag || '').replace(/"/g, '""')}"`,
-                tx.type,
-                tx.amount.toFixed(2),
-                tx.verified ? 'Yes' : 'No',
-                tx.source || 'Manual'
-            ]);
-            const csv = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url; a.download = 'blue_blaze_register_export.csv'; a.click();
-            URL.revokeObjectURL(url);
-            showToast('Exported filtered ledger to CSV.');
-        };
-
-        // --- Event Listeners ---
-        addListener('resetFiltersBtn', 'click', () => {
-            filterState.enterprise.clear();
-            filterState.type.clear();
-            filterState.verify.clear();
-            filterState.outlet.clear();
-            updateDashboard();
-        });
-
-        addListener('verifyAllBtn', 'click', () => {
-            transactions.forEach(t => { t.verified = true; });
-            updateDashboard();
-            showToast('All transactions verified!');
-        });
-
-        addListener('selectAllLedgerCb', 'change', (e) => {
-            const visible = getFilteredTransactions();
-            if (e.target.checked) {
-                visible.forEach(t => selectedLedgerIds.add(t.id));
-            } else {
-                visible.forEach(t => selectedLedgerIds.delete(t.id));
-            }
-            updateDashboard();
-        });
-
-        addListener('deleteSelectedBtn', 'click', () => {
-            openDeleteConfirmModal(Array.from(selectedLedgerIds));
-        });
-
-        addListener('batchTypeSelect', 'change', () => populateBatchControls());
-
-        addListener('clearBatchSelectionBtn', 'click', () => {
-            selectedLedgerIds.clear();
-            lastCheckedLedgerId = null;
-            updateDashboard();
-        });
-
-        addListener('applyBatchEditBtn', 'click', () => {
-            if (selectedLedgerIds.size === 0) return;
-            const newType = document.getElementById('batchTypeSelect').value;
-            const newEnt = document.getElementById('batchEnterpriseSelect').value;
-            const newCat = document.getElementById('batchCategorySelect').value;
-            const newOutlet = document.getElementById('batchOutletSelect').value;
-            const newVerified = document.getElementById('batchVerifiedSelect').value;
-
-            if (!newType && !newEnt && !newCat && !newOutlet && !newVerified) {
-                showToast('Pick at least one field to batch update.');
-                return;
-            }
-
-            saveUndoSnapshot(`Batch update (${selectedLedgerIds.size})`);
-            let updated = 0;
-            transactions.forEach(tx => {
-                if (!selectedLedgerIds.has(tx.id)) return;
-                if (newType) {
-                    tx.type = newType;
-                    if (!newCat) {
-                        const validCats = getCategoriesForType(newType);
-                        if (!validCats.includes(tx.category)) tx.category = validCats[0];
-                    }
-                }
-                if (newEnt) tx.enterprise = newEnt;
-                if (newCat) tx.category = newCat;
-                if (newOutlet === '__CLEAR__') tx.outletTag = '';
-                else if (newOutlet) tx.outletTag = newOutlet;
-                if (newVerified === 'true') tx.verified = true;
-                else if (newVerified === 'false') tx.verified = false;
-                updated++;
-            });
-
-            document.getElementById('batchTypeSelect').value = '';
-            document.getElementById('batchEnterpriseSelect').value = '';
-            document.getElementById('batchCategorySelect').value = '';
-            document.getElementById('batchOutletSelect').value = '';
-            document.getElementById('batchVerifiedSelect').value = '';
-            selectedLedgerIds.clear();
-            lastCheckedLedgerId = null;
-            updateDashboard();
-            showToast(`Batch updated ${updated} transaction${updated === 1 ? '' : 's'}!`);
-        });
-
-        addListener('closeDeleteModalBtn', 'click', closeDeleteConfirmModal);
-        addListener('cancelDeleteBtn', 'click', closeDeleteConfirmModal);
-        addListener('confirmDeleteBtn', 'click', () => {
-            const count = pendingDeleteIds.length;
-            if (count > 0) {
-                saveUndoSnapshot(`Delete ${count} transaction${count === 1 ? '' : 's'}`);
-                const toDelete = new Set(pendingDeleteIds);
-                transactions = transactions.filter(t => !toDelete.has(t.id));
-                pendingDeleteIds.forEach(id => selectedLedgerIds.delete(id));
-                closeDeleteConfirmModal();
-                updateDashboard();
-                showToast(`Deleted ${count} transaction${count === 1 ? '' : 's'}. (Click Undo to restore)`);
-            } else {
-                closeDeleteConfirmModal();
-            }
-        });
-
-        addListener('editTxForm', 'submit', (e) => {
-            e.preventDefault();
-            const id = Number(document.getElementById('editTxId').value);
-            const tx = transactions.find(t => t.id === id);
-            if (!tx) return closeEditTxModal();
-            saveUndoSnapshot(`Edit "${tx.description}"`);
-            tx.date = document.getElementById('editTxDate').value;
-            tx.type = document.getElementById('editTxType').value;
-            tx.description = document.getElementById('editTxDescription').value.trim();
-            tx.enterprise = document.getElementById('editTxEnterprise').value;
-            tx.category = document.getElementById('editTxCategory').value;
-            tx.outletTag = document.getElementById('editTxOutletTag').value;
-            tx.amount = Math.abs(parseFloat(document.getElementById('editTxAmount').value) || 0);
-            tx.verified = document.getElementById('editTxVerified').checked;
-            closeEditTxModal();
-            updateDashboard();
-            showToast('Transaction updated.');
-        });
-
-        addListener('exportCsvBtn', 'click', exportToCSV);
-        addListener('saveBackupBtn', 'click', downloadBackupJson);
+        // Restore Backup (.json)
         addListener('restoreBackupInput', 'change', (e) => {
             const file = e.target.files[0];
             if (!file) return;
