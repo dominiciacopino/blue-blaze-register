@@ -1169,6 +1169,116 @@
             }, 1500);
         };
 
+        const renameDriveFile = async (driveId, newName) => {
+            if (!driveAccessToken || !driveId || !newName) return false;
+            try {
+                const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveId)}`, {
+                    method: 'PATCH',
+                    headers: {
+                        Authorization: `Bearer ${driveAccessToken}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ name: newName })
+                });
+                return res.ok;
+            } catch (err) {
+                console.error('Rename Drive file error:', err);
+                return false;
+            }
+        };
+
+        const loadFromGoogleDrive = async () => {
+            if (!driveAccessToken) return;
+            updateDriveStatusUI(true, 'Loading...', true);
+            try {
+                if (!driveFolderId) driveFolderId = await ensureDriveFolder('Blue Blaze Register');
+                if (!driveLedgerFileId) driveLedgerFileId = await findDriveLedgerFile(driveFolderId);
+                if (!driveLedgerFileId) {
+                    updateDriveStatusUI(true, 'Drive Synced', false);
+                    showToast('No existing Drive ledger found — click Save to Drive Now to create one.');
+                    return;
+                }
+                const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveLedgerFileId)}?alt=media`, {
+                    headers: { Authorization: `Bearer ${driveAccessToken}` }
+                });
+                if (res.status === 401) {
+                    driveAccessToken = null;
+                    updateDriveStatusUI(false, 'Drive Expired', true);
+                    showToast('Google Drive session expired — click to reconnect.');
+                    return;
+                }
+                if (!res.ok) throw new Error(`Drive download failed (${res.status})`);
+                const data = await res.json();
+                if (Array.isArray(data.transactions)) transactions = data.transactions;
+                if (typeof data.nextId === 'number') nextId = data.nextId;
+                if (Array.isArray(data.uploadedStatements)) uploadedStatements = data.uploadedStatements;
+                if (typeof data.nextStatementId === 'number') nextStatementId = data.nextStatementId;
+                if (Array.isArray(data.checklistAccounts) && data.checklistAccounts.length > 0) checklistAccounts = data.checklistAccounts;
+                if (data.checklistData && typeof data.checklistData === 'object') checklistData = data.checklistData;
+                if (data.checklistLinks && typeof data.checklistLinks === 'object') checklistLinks = data.checklistLinks;
+                if (typeof data.checklistThreshold === 'number') checklistThreshold = data.checklistThreshold;
+                if (data.geminiApiKey && typeof data.geminiApiKey === 'string') {
+                    localStorage.setItem(GEMINI_API_KEY_STORAGE, data.geminiApiKey.trim());
+                }
+                const lastSyncEl = document.getElementById('driveLastSyncText');
+                if (lastSyncEl) lastSyncEl.textContent = `Loaded ${new Date().toLocaleTimeString()}`;
+                updateDriveStatusUI(true, 'Drive Synced', false);
+                renderStatementLibrary();
+                renderChecklist();
+                updateDashboard();
+                showToast(`Loaded ${transactions.length} transactions from Google Drive!`);
+            } catch (err) {
+                console.error('Load from Drive error:', err);
+                updateDriveStatusUI(true, 'Sync Failed', true);
+                showToast('Could not load ledger from Google Drive.');
+            }
+        };
+
+        const syncUnmatchedFromDrive = async () => {
+            if (!driveAccessToken) return showToast('Connect Google Drive first.');
+            showToast('Scanning Drive Receipts/ for unmatched files...');
+            try {
+                if (!driveFolderId) driveFolderId = await ensureDriveFolder('Blue Blaze Register');
+                if (!driveReceiptsFolderId) driveReceiptsFolderId = await ensureDriveFolder('Receipts', driveFolderId);
+                const q = `'${driveReceiptsFolderId}' in parents and trashed=false`;
+                const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,mimeType,webViewLink)&pageSize=100`, {
+                    headers: { Authorization: `Bearer ${driveAccessToken}` }
+                });
+                if (res.status === 401) {
+                    driveAccessToken = null;
+                    updateDriveStatusUI(false, 'Drive Expired', true);
+                    return showToast('Google Drive session expired — click to reconnect.');
+                }
+                if (!res.ok) throw new Error(`Drive list failed (${res.status})`);
+                const data = await res.json();
+                const files = Array.isArray(data.files) ? data.files : [];
+                const knownIds = new Set();
+                transactions.forEach(t => { if (t.receipt && t.receipt.driveId) knownIds.add(t.receipt.driveId); });
+                pendingReceipts.forEach(r => { if (r.driveId) knownIds.add(r.driveId); });
+                let added = 0;
+                files.forEach(f => {
+                    if (knownIds.has(f.id)) return;
+                    pendingReceipts.unshift({
+                        name: f.name,
+                        type: f.mimeType || 'application/octet-stream',
+                        url: '',
+                        driveId: f.id,
+                        driveUrl: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`,
+                        vendor: '',
+                        date: (f.name.match(/^(\d{4}-\d{2}-\d{2})/) || [])[1] || '',
+                        total: 0
+                    });
+                    added++;
+                });
+                renderReviewSection();
+                renderChecklistAllLists();
+                showToast(added > 0 ? `Found ${added} unmatched receipt(s) in Drive!` : 'No new unmatched receipts found in Drive.');
+            } catch (err) {
+                console.error('Sync unmatched error:', err);
+                showToast('Could not scan Google Drive Receipts/ folder.');
+            }
+        };
+
         const saveAppState = () => {
             try {
                 const payload = {
