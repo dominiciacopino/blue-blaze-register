@@ -1217,6 +1217,7 @@
                 if (data.checklistData && typeof data.checklistData === 'object') checklistData = data.checklistData;
                 if (data.checklistLinks && typeof data.checklistLinks === 'object') checklistLinks = data.checklistLinks;
                 if (typeof data.checklistThreshold === 'number') checklistThreshold = data.checklistThreshold;
+                migrateChecklistAccountNames();
                 if (data.geminiApiKey && typeof data.geminiApiKey === 'string') {
                     localStorage.setItem(GEMINI_API_KEY_STORAGE, data.geminiApiKey.trim());
                 }
@@ -1279,6 +1280,22 @@
             }
         };
 
+        const migrateChecklistAccountNames = () => {
+            const idx = checklistAccounts.findIndex(a => a === 'Square / POS Report');
+            if (idx === -1) return;
+            checklistAccounts[idx] = 'Wix / POS Report';
+            const updatedData = {};
+            Object.entries(checklistData).forEach(([k, v]) => {
+                updatedData[k.replace('|Square / POS Report|', '|Wix / POS Report|')] = v;
+            });
+            checklistData = updatedData;
+            const updatedLinks = {};
+            Object.entries(checklistLinks).forEach(([k, v]) => {
+                updatedLinks[k.replace('|Square / POS Report|', '|Wix / POS Report|')] = v;
+            });
+            checklistLinks = updatedLinks;
+        };
+
         const saveAppState = () => {
             try {
                 const payload = {
@@ -1289,15 +1306,15 @@
                     checklistAccounts,
                     checklistData,
                     checklistLinks,
-                    checklistThreshold,
-                    savedAt: new Date().toISOString()
+                    checklistThreshold
                 };
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
             } catch (e) {
-                console.warn('Could not save to localStorage (storage limit may be reached).', e);
-                showToast('Warning: Browser storage full — consider saving a Backup (.json) or syncing to Drive.');
+                console.warn('Could not save state to localStorage.', e);
             }
-            scheduleDriveAutoSync();
+            if (typeof scheduleDriveAutoSync === 'function') {
+                scheduleDriveAutoSync();
+            }
         };
 
         const loadAppState = () => {
@@ -1313,6 +1330,7 @@
                 if (data.checklistData && typeof data.checklistData === 'object') checklistData = data.checklistData;
                 if (data.checklistLinks && typeof data.checklistLinks === 'object') checklistLinks = data.checklistLinks;
                 if (typeof data.checklistThreshold === 'number') checklistThreshold = data.checklistThreshold;
+                migrateChecklistAccountNames();
             } catch (e) {
                 console.warn('Could not load saved state.', e);
             }
